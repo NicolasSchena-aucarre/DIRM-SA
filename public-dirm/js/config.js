@@ -21,10 +21,6 @@ export const CONFIG = {
   // Organismes génériques non affichés devant le nom d’un financement (« Autres – Banque des Territoires » devient « Banque des Territoires »).
   organismesNonAffiches: ["Autres"],
 
-  // Listes de choix des formulaires.
-  profils: ["Pêcheur ou armement", "Aquaculteur ou conchyliculteur", "Port ou gestionnaire portuaire", "Collectivité territoriale", "Association", "Organisme de recherche", "Entreprise", "Autre"],
-  typesAide: ["Subvention", "Prêt ou avance remboursable", "Accompagnement technique", "Je ne sais pas"],
-  calendriers: ["Dans les 6 prochains mois", "Entre 6 et 12 mois", "Dans plus d’un an", "Je ne sais pas encore"],
-  typesOrganisme: ["Union européenne ou programme européen", "État ou établissement public", "Collectivité territoriale", "Fondation, fonds de dotation ou entreprise", "Filière professionnelle ou association", "Autre"],
-  modalites: ["Appel à projets avec date limite", "Dépôt au fil de l’eau", "Campagne périodique (annuelle, semestrielle…)"],
+  // Les listes de choix des formulaires (profil, type d’aide, calendrier, type d’organisme, modalité de dépôt) ne sont plus dans ce fichier :
+  // elles se gèrent dans Grist, dans les colonnes de type « Choix » des tables Demandes_financement et Propositions_financeurs.
 };

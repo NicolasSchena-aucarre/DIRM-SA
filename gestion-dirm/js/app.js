@@ -3,7 +3,10 @@ import { echapper as e, rendreMarkdown } from "./markdown.js";
 import * as mod from "./modele.js";
 
 const $ = (id) => document.getElementById(id);
+const REGL = { ...mod.REGLAGES_DEMANDES, ...Object.fromEntries(["tablesDemandes", "statutsDemande", "courriels", "tablesReglages", "actualisationDemandes"].filter((k) => CONFIG[k]).map((k) => [k, CONFIG[k]])) };
 let modele = null; // index du document (voir modele.js)
+let demandes = mod.construireDemandes(null, null); // demandes reçues du widget public (tables facultatives)
+let reglages = {}; // réglages de la page publique (table Paramétrages, facultative)
 let themeId = 0;
 let dialogue = null; // contexte du formulaire ouvert
 let ouvreur = null; // élément qui a ouvert la fenêtre, pour lui rendre le focus
@@ -32,6 +35,17 @@ async function recharger() {
     "Grist ne répond pas. Vérifiez que le widget a l’accès complet au document."
   );
   modele = mod.construireModele(Object.fromEntries(CONFIG.tables.map((t, i) => [t, jeux[i]])));
+  // Tables du formulaire public : facultatives, une table absente donne une page vide avec une explication.
+  const [brutBesoins, brutDispositifs] = await Promise.all([REGL.tablesDemandes.besoins, REGL.tablesDemandes.dispositifs].map((t) => window.grist.docApi.fetchTable(t).catch(() => null)));
+  demandes = mod.resoudreReferences(mod.construireDemandes(brutBesoins, brutDispositifs), modele);
+  reglages = {};
+  for (const nom of REGL.tablesReglages) {
+    const brut = await window.grist.docApi.fetchTable(nom).catch(() => null);
+    if (brut) {
+      reglages = mod.construireReglages(brut);
+      break;
+    }
+  }
 }
 
 async function appliquer(actions) {
@@ -284,6 +298,7 @@ function ligneAppel(a, statut, aujourdhui, { cle, idsBesoins = null }) {
     `<p class="fr-text--sm">Ouverture : ${dateHtml(a.Ouverture)} · Clôture : ${dateHtml(a.Cloture)}${a.Heure_cloture ? ` · ${e(a.Heure_cloture)}` : ""}</p>` +
     (a.Lien ? `<p class="fr-text--sm">${lienExterne(a.Lien, "Page de l’appel")}</p>` : "") +
     (a.Texte ? md(a.Texte) : "") +
+    (a.Conditions ? `<p class="fr-text--sm w-meta">Conditions d’accès (menu déroulant sur la page publique) :</p>${md(a.Conditions)}` : "") +
     (besoins.length ? `<p class="fr-text--sm w-meta">${idsBesoins ? "Besoins concernés dans ce thème" : "Besoins concernés"} (déduits des lignes du panorama qui ont ce financement) :</p>${etiquettes(besoins)}` : "") +
     (themes.length ? `<p class="fr-text--sm w-meta">Thèmes : ${e(themes.join(", "))}</p>` : "") +
     raisonsHtml(raisons) +
@@ -328,10 +343,14 @@ function partieFiches(F) {
       const lignes = [...modele.Panorama.values()].filter((p) => p.Fiche_detaillee === id);
       const ici = lignes.filter((p) => p.Theme === themeCourant);
       const ailleurs = lignes.length - ici.length;
+      const liensHerites = lignes.map((p) => modele.Financements.get(p.Financement)?.Liens).find(Boolean) ?? "";
       const rub = [
         ["Type de soutien", f.Type_de_soutien], ["Bénéficiaires", f.Beneficiaires], ["Dépenses", f.Depenses],
         ["Comment y accéder ?", f.Comment_y_acceder], ["Calendrier", f.Precision_calendrier], ["Niveau d’aide", f.Niveau_d_aide],
-        ["Dans quel cas le mobiliser ?", f.Dans_quel_cas], ["Point de vigilance", f.Point_de_vigilance], ["Exemple de projet financé", f.Exemple_de_projet], ["Lien", f.Liens],
+        ["Dans quel cas le mobiliser ?", f.Dans_quel_cas], ["Point de vigilance", f.Point_de_vigilance],
+        // sources : les liens propres de la fiche, sinon ceux du financement (repris automatiquement)
+        ["Lien(s) vers le financement", f.Liens ? f.Liens : (liensHerites ? `${liensHerites}\n\n(Repris du financement.)` : "")],
+        ["Exemple(s) de projet financé(s)", [f.Exemple_de_projet, f.Liens_exemples].filter(Boolean).join("\n\n")],
       ]
         .map(([t, v]) => `<dt>${t}</dt><dd>${md(v)}</dd>`)
         .join("");
@@ -586,9 +605,563 @@ function choisirSousOnglet(id) {
   }
 }
 
+/* ======================================================================
+   Adresse de la page publique (encart de la page de gestion) et vérification automatique des demandes
+   ====================================================================== */
+
+const champCopie = (id, libelle, valeur) => `<div class="w-copie"><div class="fr-input-group"><label class="fr-label fr-sr-only" for="${id}">${libelle}</label><input class="fr-input" type="text" id="${id}" readonly value="${e(valeur)}"></div><button type="button" class="fr-btn fr-btn--sm fr-btn--secondary" data-copier="${id}">Copier</button></div>`;
+
+function rendrePartage() {
+  const zone = $("partage-contenu");
+  const ad = mod.adressesPubliques(reglages.url_page_publique);
+  if (!ad) {
+    zone.innerHTML = `<p class="fr-text--sm">L’adresse de la page publique n’est pas encore renseignée.</p><p class="fr-text--sm w-meta">Dans la table <strong>Paramétrages</strong> du document Grist, ajoutez une ligne <code>url_page_publique</code> avec, dans la colonne Texte, l’adresse de la page qui contient le widget public (celle de la barre d’adresse quand on ouvre cette page). Elle s’affichera ici avec sa version en plein écran.</p>`;
+    return;
+  }
+  zone.innerHTML = champCopie("partage-ecran", "Adresse à diffuser (affichage en pseudo plein écran)", ad.pleinEcran);
+}
+
+async function copierAdresse(id) {
+  const champ = $(id);
+  champ.focus();
+  champ.select();
+  try {
+    await navigator.clipboard.writeText(champ.value);
+    return annoncer("Adresse copiée.");
+  } catch {
+    /* presse-papiers non autorisé dans ce cadre : on essaie l'ancienne méthode */
+  }
+  try {
+    if (document.execCommand("copy")) return annoncer("Adresse copiée.");
+  } catch {
+    /* sans effet */
+  }
+  annoncer("Adresse sélectionnée : copiez-la avec Ctrl+C.");
+}
+
+let dernierControle = 0;
+
+/** Relit les deux tables de demandes sans recharger la page : met à jour la pastille et, si besoin, prévient. */
+async function actualiserDemandes({ limite = false } = {}) {
+  if (!modele || document.visibilityState === "hidden") return;
+  if (limite && Date.now() - dernierControle < 5000) return;
+  dernierControle = Date.now();
+  try {
+    const [brutBesoins, brutDispositifs] = await Promise.all([REGL.tablesDemandes.besoins, REGL.tablesDemandes.dispositifs].map((t) => window.grist.docApi.fetchTable(t).catch(() => null)));
+    const avant = nbNouvelles();
+    demandes = mod.resoudreReferences(mod.construireDemandes(brutBesoins, brutDispositifs), modele);
+    const apres = nbNouvelles();
+    if (apres !== avant) majBadgeDemandes(apres > avant);
+    if (apres <= avant) return;
+    const n = apres - avant;
+    const texte = `${n} nouvelle${n > 1 ? "s" : ""} demande${n > 1 ? "s" : ""} reçue${n > 1 ? "s" : ""}.`;
+    if (vueCourante === "demandes") {
+      $("dem-nouveautes").innerHTML = `<div class="fr-alert fr-alert--info fr-alert--sm"><p>${e(texte)} <button type="button" class="fr-link fr-link--sm" data-dem-action="afficher-nouveautes">Afficher la liste à jour</button></p></div>`;
+    } else {
+      annoncer(texte);
+    }
+  } catch {
+    /* le prochain contrôle réessaiera */
+  }
+}
+
+/* ======================================================================
+   Demandes reçues (formulaires « Signaler votre besoin » et « Proposer votre dispositif » du widget public)
+   ====================================================================== */
+
+const DTABS = [["besoins", "Besoins signalés"], ["dispositifs", "Dispositifs proposés"]];
+let sousOngletDem = "besoins";
+const filtresDem = { besoins: { q: "", statut: "", theme: "" }, dispositifs: { q: "", statut: "", theme: "" } };
+const DEM = {
+  besoins: { champsTexte: ["Intitule", "Description", "Structure", "Nom_prenom", "Profil", "Themes_choisis", "Besoins_choisis"], champThemes: "Themes_choisis" },
+  dispositifs: { champsTexte: ["Dispositif", "Organisme", "Presentation", "Contact", "Type_organisme", "Themes_concernes"], champThemes: "Themes_concernes" },
+};
+const COLONNES_ATTENDUES = {
+  besoins: "Date_envoi (date et heure), Profil, Nom_prenom, Structure, Courriel, Telephone, Intitule, Description, Type_aide, Calendrier, Themes_choisis, Besoins_choisis, Consentement (case à cocher)",
+  dispositifs: "Date_envoi (date et heure), Organisme, Type_organisme, Contact, Courriel, Dispositif, Url, Themes_concernes, Modalite_depot, Presentation, Consentement (case à cocher)",
+};
+
+const dateHeure = (s) => (typeof s === "number" && s ? new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", dateStyle: "long", timeStyle: "short" }).format(new Date(s * 1000)) : "date inconnue");
+const texteBrut = (t) => `<p class="w-texte-brut">${e(t)}</p>`;
+const statutBadge = (s) => `<span class="fr-badge fr-badge--sm fr-badge--no-icon ${{ Nouveau: "fr-badge--new", "En cours": "fr-badge--info", Traité: "fr-badge--success" }[s] ?? ""}">${e(s)}</span>`;
+const nbNouvelles = () => ["besoins", "dispositifs"].reduce((n, t) => n + demandes[t].lignes.filter((d) => mod.statutDemande(d, REGL.statutsDemande) === "Nouveau").length, 0);
+
+/** Pastille « Demandes reçues » : nombre de demandes nouvelles ; `alerte` ajoute un effet visuel discret quand il vient d'augmenter. */
+function majBadgeDemandes(alerte = false) {
+  const n = nbNouvelles();
+  $("vue-demandes").innerHTML = `Demandes reçues${n ? `<span class="w-onglet__n w-onglet__n--alerte${alerte ? " w-onglet__n--nouveau" : ""}">${n}<span class="w-vh"> nouvelle${n > 1 ? "s" : ""}</span></span>` : ""}`;
+}
+
+function boutonDem(action, texte, t, id, nom) {
+  return `<button type="button" class="fr-btn fr-btn--sm fr-btn--tertiary" data-dem-action="${action}" data-t="${t}" data-id="${id}" data-cle="${action}-${t}-${id}" aria-label="${e(texte)} ${e(nom)}">${texte}</button>`;
+}
+
+function champDem(libelle, valeurHtml) {
+  return valeurHtml ? `<dt>${libelle}</dt><dd>${valeurHtml}</dd>` : "";
+}
+
+function suiviDem(t, d) {
+  const statut = mod.statutDemande(d, REGL.statutsDemande);
+  const idS = `dem-st-${t}-${d.id}`;
+  const idN = `dem-no-${t}-${d.id}`;
+  return (
+    `<div class="w-suivi"><div class="fr-select-group"><label class="fr-label" for="${idS}">Statut</label>` +
+    `<select class="fr-select" id="${idS}" data-dem-statut data-t="${t}" data-id="${d.id}" data-cle="${idS}">${REGL.statutsDemande.map((s) => `<option value="${e(s)}"${s === statut ? " selected" : ""}>${e(s)}</option>`).join("")}</select></div>` +
+    `<div class="fr-input-group"><label class="fr-label" for="${idN}">Notes internes</label>` +
+    `<textarea class="fr-input" id="${idN}" rows="3" aria-describedby="${idN}-aide" data-dem-notes data-t="${t}" data-id="${d.id}" data-cle="${idN}">${e(d.Notes_DIRM ?? "")}</textarea>` +
+    `<p class="fr-hint-text w-aide-sous-champ" id="${idN}-aide">Visibles de la DIRM seulement. Enregistrées quand vous quittez le champ.</p></div></div>`
+  );
+}
+
+function coordonneesDem(d) {
+  const mel = mod.courrielValide(d.Courriel) ? `<a class="fr-link" href="mailto:${e(d.Courriel.trim())}">${e(d.Courriel.trim())}</a>` : e(d.Courriel ?? "");
+  const tel = mod.telephoneValide(d.Telephone) ? `<a class="fr-link" href="tel:${e(String(d.Telephone).replace(/[^0-9+]/g, ""))}">${e(d.Telephone)}</a>` : e(d.Telephone ?? "");
+  return { mel, tel };
+}
+
+/* ---------- Chercher un financement et le proposer dans la réponse ----------
+   La recherche sert à répondre : on retrouve une ligne du guide, on lit son détail sur place, on la coche pour qu'elle soit ajoutée
+   (nom et lien) au courriel « Répondre par courriel ». Ce choix est gardé tant que la page est ouverte. */
+const rechercheDem = new Map(); // id d'une demande -> { q: texte cherché, choisies: Set des lignes à proposer }
+const etatRecherche = (id) => {
+  if (!rechercheDem.has(id)) rechercheDem.set(id, { q: "", choisies: new Set() });
+  return rechercheDem.get(id);
+};
+
+function htmlResultat(d, l, coche) {
+  const idc = `prop-${d.id}-${l.id}`;
+  const detail =
+    `<dl class="w-def">${champDem("Financement", e(l.financement))}${champDem("À utiliser pour…", l.aUtiliser ? md(l.aUtiliser) : "")}${champDem("Fonctionnement", l.fonctionnement ? md(l.fonctionnement) : "")}${champDem("Accès", l.acces ? md(l.acces) : "")}` +
+    `${champDem("Lien(s)", l.liens.length ? `<ul>${l.liens.map((k) => `<li>${lienExterne(k.url, k.libelle)}</li>`).join("")}</ul>` : "")}</dl>`;
+  return `<li class="w-res"><div class="fr-checkbox-group fr-checkbox-group--sm"><input type="checkbox" id="${idc}" data-dem-propose data-demande="${d.id}" data-ligne="${l.id}"${coche ? " checked" : ""}>` +
+    `<label class="fr-label" for="${idc}"><span class="w-nom">${e(l.nom)}</span> <span class="w-meta">(${e(l.theme)})</span><span class="fr-sr-only"> : proposer dans ma réponse</span></label></div>` +
+    `<details class="w-res__detail"><summary>Voir le détail</summary>${detail}` +
+    `<button type="button" class="fr-btn fr-btn--sm fr-btn--tertiary" data-dem-action="voir-ligne" data-ligne="${l.id}" data-demande="${d.id}">Ouvrir dans le panorama</button></details></li>`;
+}
+
+function htmlJoints(d) {
+  const s = etatRecherche(d.id);
+  const noms = [...s.choisies].map((id) => modele.Panorama.get(id)).filter(Boolean).map((p) => p.Nom_affiche || "Financement");
+  if (!noms.length) return `<span class="w-meta">Aucun financement joint à la réponse. Cochez ceux à proposer : ils seront ajoutés au courriel.</span>`;
+  return `<strong>${noms.length} financement${noms.length > 1 ? "s" : ""} joint${noms.length > 1 ? "s" : ""} à la réponse</strong> : ${e(noms.join(" ; "))} <button type="button" class="fr-btn fr-btn--sm fr-btn--tertiary-no-outline" data-dem-retirer-tout data-demande="${d.id}">Tout retirer</button>`;
+}
+
+function htmlResultatsRecherche(d) {
+  const s = etatRecherche(d.id);
+  const r = mod.chercherLignes(modele, s.q);
+  const etat = !s.q.trim() ? "" : r.total ? `${r.total} ligne${r.total > 1 ? "s" : ""} du guide${r.total > r.lignes.length ? ` : les ${r.lignes.length} premières sont affichées, précisez votre recherche pour affiner` : ""}.` : "Aucune ligne du guide ne correspond.";
+  return { etat, liste: r.lignes.map((l) => htmlResultat(d, l, s.choisies.has(l.id))).join("") };
+}
+
+/** Champ de recherche dans les financements du guide, toujours proposé dans une demande de besoin. */
+function rechercheFinancement(d) {
+  const id = `dem-rech-${d.id}`;
+  const s = etatRecherche(d.id);
+  const r = htmlResultatsRecherche(d);
+  return `<div class="w-recherche-fin"><div class="fr-input-group"><label class="fr-label" for="${id}">Chercher un financement à proposer dans la réponse<span class="fr-hint-text">Tapez le début d’un nom, d’un organisme ou d’un thème, cochez ceux à proposer, puis cliquez sur « Répondre par courriel ».</span></label>` +
+    `<input class="fr-input" type="search" id="${id}" data-dem-recherche data-demande="${d.id}" autocomplete="off" aria-describedby="${id}-etat" value="${e(s.q)}"></div>` +
+    `<p class="fr-text--sm w-meta" id="${id}-etat" role="status" aria-live="polite">${r.etat}</p><ul class="w-recenses__liste" id="${id}-liste">${r.liste}</ul>` +
+    `<p class="fr-text--sm w-joints" id="dem-joints-${d.id}" role="status" aria-live="polite">${htmlJoints(d)}</p></div>`;
+}
+
+function afficherRecherche(champ) {
+  const d = demandeDe("besoins", Number(champ.dataset.demande));
+  if (!d) return;
+  etatRecherche(d.id).q = champ.value;
+  const r = htmlResultatsRecherche(d);
+  $(`${champ.id}-etat`).textContent = r.etat;
+  $(`${champ.id}-liste`).innerHTML = r.liste;
+}
+
+/** Le lien « Répondre par courriel » reprend les financements cochés. */
+function hrefReponse(d) {
+  return mod.lienCourriel(d.Courriel, REGL.courriels.besoins, { nom: d.Nom_prenom, intitule: d.Intitule, financements: mod.texteFinancementsPourReponse(modele, [...etatRecherche(d.id).choisies]) });
+}
+
+function majReponse(d) {
+  const lien = document.querySelector(`a[data-dem-reponse="${d.id}"]`);
+  if (lien) lien.setAttribute("href", hrefReponse(d));
+  const joints = $(`dem-joints-${d.id}`);
+  if (joints) joints.innerHTML = htmlJoints(d);
+}
+
+function basculerProposition(champ) {
+  const d = demandeDe("besoins", Number(champ.dataset.demande));
+  if (!d) return;
+  const choisies = etatRecherche(d.id).choisies;
+  const idLigne = Number(champ.dataset.ligne);
+  if (champ.checked) choisies.add(idLigne);
+  else choisies.delete(idLigne);
+  majReponse(d);
+}
+
+/* ---------- Retour à la demande après « Ouvrir dans le panorama » ---------- */
+let retourDemande = null; // { id, titre } : la demande d'où l'on vient
+
+function majBandeauRetour() {
+  const zone = $("bandeau-retour");
+  if (!zone) return;
+  zone.innerHTML = retourDemande
+    ? `<div class="w-retour" role="region" aria-label="Retour à la demande"><p class="w-retour__texte" title="${e(retourDemande.titre)}">Vous venez de la demande <strong>« ${e(retourDemande.titre)} »</strong></p>` +
+      `<button type="button" class="fr-btn fr-btn--sm w-retour__btn" data-retour="demande">Retour à la demande</button><button type="button" class="fr-btn fr-btn--sm fr-btn--tertiary-no-outline w-retour__fermer" data-retour="fermer">Masquer</button></div>`
+    : "";
+}
+
+function retournerALaDemande() {
+  const r = retourDemande;
+  retourDemande = null;
+  majBandeauRetour();
+  if (!r) return;
+  lignesOuvertes.add(`dem-b-${r.id}`);
+  sousOngletDem = "besoins";
+  choisirVue("demandes");
+  const bloc = document.getElementById(`dem-b-${r.id}`);
+  bloc?.scrollIntoView?.({ block: "start" });
+  bloc?.querySelector("button.w-lig__titre")?.focus();
+}
+
+function ligneBesoinSignale(d) {
+  const nom = d.Intitule || "(sans intitulé)";
+  const statut = mod.statutDemande(d, REGL.statutsDemande);
+  const { mel, tel } = coordonneesDem(d);
+  const courriel = hrefReponse(d);
+  const selection = [...mod.decouper(d.Themes_choisis), ...mod.decouper(d.Besoins_choisis)];
+  const detail =
+    `<dl class="w-def">${champDem("Description", d.Description ? texteBrut(d.Description) : "")}${champDem("Type d’aide recherchée", e(d.Type_aide ?? ""))}${champDem("Calendrier envisagé", e(d.Calendrier ?? ""))}` +
+    `${champDem("Demandeur", e([d.Nom_prenom, d.Structure, d.Profil].filter(Boolean).join(" · ")))}${champDem("Courriel", mel)}${champDem("Téléphone", tel)}</dl>` +
+    (selection.length ? `<p class="fr-text--sm w-meta">Recherche faite dans le guide :</p>${etiquettes(selection)}` : "") +
+    `<p class="fr-text--sm w-meta">Consentement ${d.Consentement ? "donné" : "non enregistré"}.</p>` +
+    rechercheFinancement(d) +
+    suiviDem("besoins", d) +
+    `<div class="w-actions">${courriel ? `<a class="fr-btn fr-btn--sm fr-btn--secondary" href="${e(courriel)}" data-dem-reponse="${d.id}">Répondre par courriel</a>` : ""}` +
+    menuPlus(nom, boutonDem("anonymiser", "Anonymiser", "besoins", d.id, `« ${nom} »`), boutonDem("supprimer", "Supprimer", "besoins", d.id, `« ${nom} »`)) +
+    `</div>`;
+  return ligneRepliable(`dem-b-${d.id}`, { titre: e(nom), meta: e([dateHeure(d.Date_envoi), d.Structure, d.Profil].filter(Boolean).join(" · ")), etat: statutBadge(statut), detail });
+}
+
+function ligneDispositifPropose(p) {
+  const nom = p.Dispositif || "(sans nom)";
+  const statut = mod.statutDemande(p, REGL.statutsDemande);
+  const { mel } = coordonneesDem(p);
+  const courriel = mod.lienCourriel(p.Courriel, REGL.courriels.dispositifs, { nom: p.Contact, intitule: p.Dispositif });
+  const cree = Number.isInteger(p.Financement_cree) ? modele.Financements.get(p.Financement_cree) : null;
+  const detail =
+    `<dl class="w-def">${champDem("Organisme", e(p.Organisme ?? ""))}${champDem("Type d’organisme", e(p.Type_organisme ?? ""))}${champDem("Page de présentation", p.Url ? lienExterne(p.Url, p.Url) : "")}` +
+    `${champDem("Modalité de dépôt", e(p.Modalite_depot ?? ""))}${champDem("Présentation", p.Presentation ? texteBrut(p.Presentation) : "")}${champDem("Contact", e(p.Contact ?? ""))}${champDem("Courriel", mel)}` +
+    `${champDem("Financement créé", cree ? e(mod.libelleFinancement(cree)) : "")}</dl>` +
+    (mod.decouper(p.Themes_concernes).length ? `<p class="fr-text--sm w-meta">Thèmes concernés :</p>${etiquettes(mod.decouper(p.Themes_concernes))}` : "") +
+    `<p class="fr-text--sm w-meta">Consentement ${p.Consentement ? "donné" : "non enregistré"}.</p>` +
+    suiviDem("dispositifs", p) +
+    `<div class="w-actions">${cree ? "" : boutonDem("ajouter-guide", "Ajouter au guide", "dispositifs", p.id, `« ${nom} »`).replace("fr-btn--tertiary", "fr-btn--secondary")}` +
+    (courriel ? `<a class="fr-btn fr-btn--sm fr-btn--secondary" href="${e(courriel)}">Répondre par courriel</a>` : "") +
+    menuPlus(nom, boutonDem("anonymiser", "Anonymiser", "dispositifs", p.id, `« ${nom} »`), boutonDem("supprimer", "Supprimer", "dispositifs", p.id, `« ${nom} »`)) +
+    `</div>`;
+  return ligneRepliable(`dem-d-${p.id}`, { titre: e(nom), meta: e([dateHeure(p.Date_envoi), p.Organisme, p.Type_organisme].filter(Boolean).join(" · ")), etat: statutBadge(statut), detail });
+}
+
+function majListeDemandes(t) {
+  const zone = $(`dl-${t}`);
+  if (!zone) return;
+  const tab = demandes[t];
+  const l = mod.trierDemandes(mod.filtrerDemandes(tab.lignes, filtresDem[t], DEM[t].champsTexte, DEM[t].champThemes, REGL.statutsDemande));
+  $(`dc-${t}`).textContent = `${l.length} demande${pluriel(l.length, "", "s")} sur ${tab.lignes.length}.`;
+  zone.innerHTML = l.length ? listeLignes(l.map(t === "besoins" ? ligneBesoinSignale : ligneDispositifPropose)) : `<p class="fr-text--sm w-vide">${tab.lignes.length ? "Aucune demande ne correspond." : "Aucune demande reçue pour l’instant."}</p>`;
+}
+
+function panneauDemandes(t) {
+  const tab = demandes[t];
+  const table = REGL.tablesDemandes[t];
+  const f = filtresDem[t];
+  const option = (v, lib, choisi) => `<option value="${e(v)}"${String(choisi) === String(v) ? " selected" : ""}>${e(lib)}</option>`;
+  const themes = mod.trier([...modele.Themes.values()]);
+  const titre = t === "besoins" ? "Besoins signalés" : "Dispositifs proposés";
+  const entete = `<section aria-labelledby="dh-${t}"><h2 class="fr-h5" id="dh-${t}" tabindex="-1">${titre}</h2>`;
+  if (!tab.presente) {
+    return entete + `<div class="fr-alert fr-alert--info"><h3 class="fr-alert__title">La table « ${e(table)} » n’existe pas encore</h3><p>Créez-la dans le document Grist avec ces colonnes : ${e(COLONNES_ATTENDUES[t])}, ${t === "dispositifs" ? "Financement_cree (référence vers Financements), " : ""}Statut (liste de choix : ${e(REGL.statutsDemande.join(", "))}) et Notes_DIRM (texte). Le widget public y enregistrera les envois.</p></div></section>`;
+  }
+  const manquantes = ["Statut", "Notes_DIRM", ...(t === "dispositifs" ? ["Financement_cree"] : [])].filter((c) => !tab.colonnes.includes(c));
+  const alerte = manquantes.length
+    ? `<div class="fr-alert fr-alert--warning fr-alert--sm"><p>Colonne${pluriel(manquantes.length, "", "s")} à ajouter dans la table « ${e(table)} » : ${e(manquantes.join(", "))}.${manquantes.includes("Statut") ? ` Sans « Statut » (liste de choix : ${e(REGL.statutsDemande.join(", "))}), toutes les demandes restent « Nouveau ».` : ""}</p></div>` : "";
+  return (
+    entete + alerte +
+    `<div class="w-filtres"><div class="fr-input-group"><label class="fr-label" for="dq-${t}">Rechercher</label><input class="fr-input" type="search" id="dq-${t}" data-dem-filtre="q" data-t="${t}" autocomplete="off" value="${e(f.q)}"></div>` +
+    `<div class="fr-select-group"><label class="fr-label" for="dst-${t}">Statut</label><select class="fr-select" id="dst-${t}" data-dem-filtre="statut" data-t="${t}">${option("", "Tous", f.statut)}${REGL.statutsDemande.map((s) => option(s, s, f.statut)).join("")}</select></div>` +
+    `<div class="fr-select-group"><label class="fr-label" for="dth-${t}">Thème</label><select class="fr-select" id="dth-${t}" data-dem-filtre="theme" data-t="${t}">${option("", "Tous", f.theme)}${themes.map((x) => option(x.Nom, `${x.Code} · ${x.Nom}`, f.theme)).join("")}</select></div></div>` +
+    `<p class="fr-text--sm w-meta" id="dc-${t}" role="status" aria-live="polite"></p><div id="dl-${t}"></div></section>`
+  );
+}
+
+function rendreDemandes() {
+  const nouveaux = (t) => demandes[t].lignes.filter((d) => mod.statutDemande(d, REGL.statutsDemande) === "Nouveau").length;
+  const compte = (t) => `${demandes[t].lignes.length}${nouveaux(t) ? ` · ${nouveaux(t)} nouveau${nouveaux(t) > 1 ? "x" : ""}` : ""}`;
+  $("demandes").innerHTML =
+    `<div class="w-onglets" role="tablist" aria-label="Rubriques des demandes reçues">` +
+    DTABS.map(([id, libelle]) => `<button type="button" class="w-onglet" role="tab" id="dtab-${id}" data-dtab="${id}" aria-controls="dpanneau-${id}" aria-selected="${id === sousOngletDem}" tabindex="${id === sousOngletDem ? 0 : -1}">${libelle}<span class="w-onglet__n">${compte(id)}</span></button>`).join("") +
+    `</div>` +
+    DTABS.map(([id]) => `<div role="tabpanel" class="w-panneau" id="dpanneau-${id}" aria-labelledby="dtab-${id}" tabindex="0"${id === sousOngletDem ? "" : " hidden"}>${panneauDemandes(id)}</div>`).join("");
+  majListeDemandes("besoins");
+  majListeDemandes("dispositifs");
+  majBadgeDemandes();
+}
+
+function choisirSousOngletDemandes(id) {
+  if (!DTABS.some(([x]) => x === id)) return;
+  sousOngletDem = id;
+  for (const [x] of DTABS) {
+    const tab = $(`dtab-${x}`);
+    const panneau = $(`dpanneau-${x}`);
+    if (!tab || !panneau) continue;
+    tab.setAttribute("aria-selected", String(x === id));
+    tab.tabIndex = x === id ? 0 : -1;
+    panneau.hidden = x !== id;
+  }
+}
+
+const demandeDe = (t, id) => demandes[t].lignes.find((d) => d.id === id);
+const colonneAbsente = (t, colonne) => (demandes[t].colonnes.includes(colonne) ? null : new Error(`La colonne « ${colonne} » n’existe pas dans la table « ${REGL.tablesDemandes[t]} ». Ajoutez-la dans Grist${colonne === "Statut" ? ` (liste de choix : ${REGL.statutsDemande.join(", ")})` : colonne === "Financement_cree" ? " (référence vers Financements)" : ""}.`));
+
+async function changerStatutDemande(t, id, valeur) {
+  effacerMessages();
+  try {
+    const manque = colonneAbsente(t, "Statut");
+    if (manque) throw manque;
+    await appliquer([["UpdateRecord", REGL.tablesDemandes[t], id, { Statut: valeur }]]);
+    rendre();
+    annoncer(`Statut enregistré : ${valeur}.`);
+  } catch (err) {
+    rendre();
+    erreur(err);
+  }
+}
+
+async function enregistrerNoteDemande(t, id, valeur) {
+  effacerMessages();
+  try {
+    const manque = colonneAbsente(t, "Notes_DIRM");
+    if (manque) throw manque;
+    if ((demandeDe(t, id)?.Notes_DIRM ?? "") === valeur) return;
+    await appliquer([["UpdateRecord", REGL.tablesDemandes[t], id, { Notes_DIRM: valeur }]]);
+    annoncer("Note enregistrée.");
+  } catch (err) {
+    erreur(err);
+  }
+}
+
+async function supprimerDemande(t, id, declencheur) {
+  const d = demandeDe(t, id);
+  if (!d) return;
+  const nom = t === "besoins" ? d.Intitule || "cette demande" : d.Dispositif || "cette proposition";
+  if (!(await confirmer("Supprimer cette demande ?", `<p>« ${e(nom)} » sera supprimée définitivement du document.</p><p class="fr-text--sm">Pour conserver le contenu sans les coordonnées de la personne, utilisez plutôt « Anonymiser ».</p>`, "Supprimer"))) return declencheur?.focus?.();
+  effacerMessages();
+  try {
+    await appliquer([["RemoveRecord", REGL.tablesDemandes[t], id]]);
+    lignesOuvertes.delete(`dem-${t === "besoins" ? "b" : "d"}-${id}`);
+    rendre();
+    annoncer("Demande supprimée.");
+  } catch (err) {
+    erreur(err);
+  }
+}
+
+async function anonymiserDemande(t, id, declencheur) {
+  const d = demandeDe(t, id);
+  if (!d) return;
+  const champs = mod.CHAMPS_PERSONNELS[t].filter((c) => demandes[t].colonnes.includes(c));
+  const changes = {};
+  for (const c of champs) {
+    const vide = c === "Nom_prenom" || c === "Contact" ? "(anonymisé)" : "";
+    if (String(d[c] ?? "") !== vide && String(d[c] ?? "") !== "") changes[c] = vide;
+  }
+  if (!Object.keys(changes).length) return void annoncer("Cette demande ne contient plus de coordonnées.");
+  const quoi = t === "besoins" ? "le nom, le courriel et le téléphone" : "le nom du contact et le courriel";
+  if (!(await confirmer("Anonymiser cette demande ?", `<p>Efface ${quoi} de la personne. Le contenu de la demande (intitulé, description, thèmes, besoins) est conservé pour les statistiques.</p><p class="fr-text--sm">Cette action est définitive : les coordonnées ne pourront pas être retrouvées.</p>`, "Anonymiser"))) return declencheur?.focus?.();
+  effacerMessages();
+  try {
+    await appliquer([["UpdateRecord", REGL.tablesDemandes[t], id, changes]]);
+    rendre();
+    annoncer("Demande anonymisée.");
+  } catch (err) {
+    erreur(err);
+  }
+}
+
+/** Ouvre « Maintenance > Financements » avec les mots utiles de la demande dans la recherche. */
+/** Ouvre une ligne du panorama dans « Fiches par thème ». */
+function voirLigne(idLigne) {
+  const p = modele.Panorama.get(idLigne);
+  if (!p) return;
+  themeId = p.Theme;
+  ongletActif = "panorama"; // la ligne se trouve dans le Panorama, quel que soit le sous-onglet où l'on était
+  lignesOuvertes.add(`pano-${p.id}`);
+  effacerMessages();
+  rendre();
+  choisirVue("fiches");
+  majBandeauRetour();
+  const el = document.getElementById(`pano-${p.id}`);
+  el?.scrollIntoView?.({ block: "center" });
+  el?.querySelector("button.w-lig__titre")?.focus();
+}
+
+/* ---------- Ajouter au guide une proposition de financeur ----------
+   Parcours guidé : choix des thèmes (et sous-thèmes), puis, pour chacun, la fenêtre « Ajouter une ligne au panorama » prérempliée.
+   Le financement est créé une seule fois (au premier thème) ; la proposition passe à « Traité » dès qu'il existe. */
+let suiteProposition = null; // { t, id, etapes: [{ themeId, sousThemeId }], i, financementId }
+
+function ajouterAuGuide(t, id, declencheur) {
+  const p = demandeDe(t, id);
+  if (!p) return;
+  ouvreur = declencheur;
+  const noms = mod.decouper(p.Themes_concernes).map(mod.normaliser);
+  const idsProposes = p._ids?.Themes_concernes; // colonne de références : identifiants ; sinon anciens noms en texte
+  const themes = mod.trier([...modele.Themes.values()]);
+  const proposes = themes.filter((th) => (idsProposes ? idsProposes.includes(th.id) : noms.includes(mod.normaliser(th.Nom))));
+  const lignes = (proposes.length ? proposes : themes).map((th) => {
+    const sous = mod.trier([...modele.Sous_themes.values()].filter((s) => s.Theme === th.id));
+    return `<div class="w-choix-guide"><div class="fr-checkbox-group"><input type="checkbox" id="guide-th-${th.id}" data-guide-theme="${th.id}"${proposes.length ? " checked" : ""}${sous.length ? "" : " disabled"}><label class="fr-label" for="guide-th-${th.id}">${e(th.Code)} · ${e(th.Nom)}${sous.length ? "" : ' <span class="fr-hint-text">Aucun sous-thème : créez-en un d’abord.</span>'}</label></div>` +
+      (sous.length ? `<div class="fr-select-group"><label class="fr-label" for="guide-st-${th.id}">Sous-thème</label><select class="fr-select" id="guide-st-${th.id}">${sous.map((s) => `<option value="${s.id}">${e(s.Titre)}</option>`).join("")}</select></div>` : "") + `</div>`;
+  });
+  ajout = { type: "proposition", sousThemeId: 0, etape: "saisie", financementId: 0, cree: false, t, id };
+  $("dialogue-champs").innerHTML = "";
+  $("ajout-titre").textContent = "Ajouter au guide";
+  $("ajout-contenu").innerHTML =
+    `<p class="fr-text--sm">Proposition : <strong>${e(p.Dispositif ?? "(sans nom)")}</strong>${p.Organisme ? ` (${e(p.Organisme)})` : ""}.</p>` +
+    `<p class="fr-text--sm">Choisissez où l’afficher${proposes.length ? " : les thèmes demandés sont cochés" : " (aucun thème demandé n’a été reconnu)"}. Le financement est créé une seule fois, puis ajouté à chaque thème choisi, avec son sous-thème.</p>` +
+    `<fieldset class="fr-fieldset"><legend class="fr-fieldset__legend">Thèmes</legend>${lignes.join("")}</fieldset>`;
+  $("ajout-boutons").innerHTML =
+    `<button type="submit" class="fr-btn" id="ajout-valider">Continuer</button><button type="button" class="fr-btn fr-btn--tertiary" data-ajout="annuler">Annuler</button>`;
+  $("ajout-erreur").hidden = true;
+  if (!$("ajout").open) $("ajout").showModal();
+}
+
+function continuerProposition() {
+  const etapes = [...$("ajout-contenu").querySelectorAll("input[data-guide-theme]:checked")].map((c) => ({ themeId: Number(c.dataset.guideTheme), sousThemeId: Number($(`guide-st-${c.dataset.guideTheme}`)?.value) || 0 })).filter((x) => x.sousThemeId);
+  if (!etapes.length) {
+    $("ajout-erreur").textContent = "Cochez au moins un thème.";
+    $("ajout-erreur").hidden = false;
+    return;
+  }
+  suiteProposition = { t: ajout.t, id: ajout.id, etapes, i: 0, financementId: 0 };
+  ouvrirEtapeProposition();
+}
+
+function ouvrirEtapeProposition() {
+  const s = suiteProposition;
+  const p = s && demandeDe(s.t, s.id);
+  if (!p) return;
+  const etape = s.etapes[s.i];
+  themeId = etape.themeId;
+  ouvrirAjout(etape.sousThemeId, ouvreur); // la fenêtre reste ouverte : seul son contenu change
+  $("ajout-contenu").insertAdjacentHTML("afterbegin", `<p class="fr-text--sm w-meta">Proposition « ${e(p.Dispositif ?? "")} » : thème ${s.i + 1} sur ${s.etapes.length}.</p>`);
+  const choix = $("champ-Financement");
+  if (s.financementId) choix.value = String(s.financementId);
+  else {
+    choix.value = "-1";
+    majFormulaireLigne();
+    const existant = [...modele.Organismes.values()].find((o) => mod.normaliser(o.Nom) === mod.normaliser(p.Organisme));
+    if (existant && $("champ-Organisme")) $("champ-Organisme").value = String(existant.id);
+    else if ($("champ-Organisme-nouveau")) $("champ-Organisme-nouveau").value = p.Organisme ?? "";
+    if ($("champ-Nom")) $("champ-Nom").value = p.Dispositif ?? "";
+    // le lien de la page de présentation devient le lien du financement
+    if ($("champ-Liens") && /^https?:\/\//i.test((p.Url ?? "").trim())) $("champ-Liens").value = `[${p.Dispositif || "Page de présentation"}](${p.Url.trim()})`;
+    majSimilaires();
+  }
+  majFormulaireLigne();
+  if ($("champ-Dispositif") && !$("champ-Dispositif").value) $("champ-Dispositif").value = p.Dispositif ?? "";
+  if ($("champ-Fonctionnement")) $("champ-Fonctionnement").value = p.Presentation ?? "";
+  ajout.suite = (idFin) => apresLigneProposition(idFin);
+}
+
+async function apresLigneProposition(idFin) {
+  const s = suiteProposition;
+  if (!s) return;
+  if (!s.financementId) {
+    s.financementId = idFin;
+    const changes = { Statut: "Traité" };
+    if (demandes[s.t].colonnes.includes("Financement_cree")) changes.Financement_cree = idFin;
+    const manque = colonneAbsente(s.t, "Statut");
+    if (manque) return erreur(manque);
+    await appliquer([["UpdateRecord", REGL.tablesDemandes[s.t], s.id, changes]]).catch(erreur);
+  }
+  s.i += 1;
+  if (s.i < s.etapes.length) ouvrirEtapeProposition();
+  else {
+    suiteProposition = null;
+    if ($("ajout").open) $("ajout").close(); // dernière étape : le parcours est terminé
+    rendre();
+    annoncer(`Proposition ajoutée au guide dans ${s.etapes.length} thème${s.etapes.length > 1 ? "s" : ""}. Les lignes ne sont pas publiées : activez « Publié » quand elles sont prêtes.`);
+  }
+}
+
+function brancherDemandes() {
+  const zone = $("demandes");
+  zone.addEventListener("input", (ev) => {
+    if (ev.target.matches?.("input[data-dem-recherche]")) return afficherRecherche(ev.target);
+    const t = ev.target.dataset?.t;
+    if (ev.target.dataset?.demFiltre === "q") {
+      filtresDem[t].q = ev.target.value;
+      majListeDemandes(t);
+    }
+  });
+  zone.addEventListener("change", (ev) => {
+    const el = ev.target;
+    const t = el.dataset?.t;
+    if (el.dataset?.demFiltre && el.dataset.demFiltre !== "q") {
+      filtresDem[t][el.dataset.demFiltre] = el.value;
+      majListeDemandes(t);
+    } else if (el.matches?.("select[data-dem-statut]")) changerStatutDemande(t, Number(el.dataset.id), el.value);
+    else if (el.matches?.("input[data-dem-propose]")) basculerProposition(el);
+    else if (el.matches?.("textarea[data-dem-notes]")) enregistrerNoteDemande(t, Number(el.dataset.id), el.value);
+  });
+  $("bandeau-retour").addEventListener("click", (ev) => {
+    const b = ev.target.closest?.("button[data-retour]");
+    if (!b) return;
+    if (b.dataset.retour === "demande") retournerALaDemande();
+    else {
+      retourDemande = null;
+      majBandeauRetour();
+    }
+  });
+  zone.addEventListener("click", (ev) => {
+    const retirer = ev.target.closest?.("button[data-dem-retirer-tout]");
+    if (retirer) {
+      const dem = demandeDe("besoins", Number(retirer.dataset.demande));
+      if (dem) {
+        etatRecherche(dem.id).choisies.clear();
+        document.querySelectorAll(`input[data-dem-propose][data-demande="${dem.id}"]`).forEach((c) => { c.checked = false; });
+        majReponse(dem);
+      }
+      return;
+    }
+    const b = ev.target.closest?.("button[data-dem-action]");
+    if (!b) return;
+    const t = b.dataset.t;
+    const id = Number(b.dataset.id);
+    const action = b.dataset.demAction;
+    if (action === "supprimer") supprimerDemande(t, id, b);
+    else if (action === "anonymiser") anonymiserDemande(t, id, b);
+    else if (action === "voir-ligne") {
+      const dem = b.dataset.demande ? demandeDe("besoins", Number(b.dataset.demande)) : null;
+      retourDemande = dem ? { id: dem.id, titre: dem.Intitule || "(sans intitulé)" } : null; // pour revenir à la demande
+      voirLigne(Number(b.dataset.ligne));
+    }
+    else if (action === "ajouter-guide") ajouterAuGuide(t, id, b);
+  });
+}
+
+let vueCourante = "fiches";
+
 function choisirVue(v) {
-  if (!["fiches", "maintenance"].includes(v)) return;
-  for (const x of ["fiches", "maintenance"]) {
+  if (!["fiches", "maintenance", "demandes"].includes(v)) return;
+  vueCourante = v;
+  if (v === "demandes" && retourDemande) {
+    retourDemande = null; // on rouvre soi-même les demandes : plus besoin du retour
+    majBandeauRetour();
+  }
+  if (v === "demandes") {
+    $("dem-nouveautes").innerHTML = "";
+    rendreDemandes();
+  }
+  for (const x of ["fiches", "maintenance", "demandes"]) {
     const tab = $(`vue-${x}`);
     tab.setAttribute("aria-selected", String(x === v));
     tab.tabIndex = x === v ? 0 : -1;
@@ -600,7 +1173,9 @@ function rendre() {
   const y = window.scrollY;
   const focus = document.activeElement?.dataset?.cle;
   remplirChoixTheme();
+  rendrePartage();
   rendreMaintenance();
+  rendreDemandes();
   const zone = $("fiche");
   if (!themeId) {
     zone.innerHTML = `<div class="fr-alert fr-alert--info"><h2 class="fr-alert__title">Aucun thème</h2><p>Utilisez « Ajouter un thème » pour commencer, ou importez les fiches.</p></div>`;
@@ -623,6 +1198,21 @@ const reference = (col, label, options, extra = {}) => ({ col, label, type: "ref
 const listeRefs = (col, label, options, extra = {}) => ({ col, label, type: "liste", options, ...extra });
 const financement = (col, label, extra = {}) => ({ col, label, type: "financement", ...extra });
 const AIDE_MD = "Mise en forme : **gras**, listes avec « - » en début de ligne, liens [texte](https://…).";
+const AIDE_LIENS = "Un lien par ligne, sous la forme [libellé](https://adresse).";
+
+/** Combien de lignes du panorama reprennent les liens du financement (celles dont la fiche n'a pas de liens propres). */
+function infoLiensFinancement(f) {
+  const lignes = [...modele.Panorama.values()].filter((p) => p.Financement === f.id);
+  const reprises = lignes.filter((p) => !(modele.Fiches_detaillees.get(p.Fiche_detaillee)?.Liens ?? "").trim());
+  return `<p class="fr-text--sm w-meta">Ses liens sont repris par ${reprises.length} ligne${reprises.length > 1 ? "s" : ""} du panorama sur ${lignes.length} (les autres ont leurs propres liens).</p>`;
+}
+
+// Colonnes facultatives : leurs champs n'apparaissent dans les formulaires que si la colonne existe dans le document Grist.
+const COLONNES_FACULTATIVES = { Financements: ["Liens"], Fiches_detaillees: ["Liens_exemples"], Themes: ["Facade"], Appels_a_projets: ["Conditions"] };
+const FACADES = ["Manche-Est - Mer du Nord", "Nord-Atlantique - Manche Ouest", "Sud-Atlantique", "Méditerranée"];
+const defDisponible = (table, def) => (def && COLONNES_FACULTATIVES[table]
+  ? { ...def, champs: def.champs.filter((c) => !COLONNES_FACULTATIVES[table].includes(c.col) || modele.colonnes?.[table]?.includes(c.col)) }
+  : def);
 
 const optionsDe = (table, libelle, filtre = () => true) => (ligne) =>
   mod.trier([...modele[table].values()].filter((x) => filtre(x, ligne))).map((x) => ({ valeur: x.id, libelle: libelle(x) }));
@@ -637,7 +1227,7 @@ const optionsFinancementsGroupes = () =>
 const FORMULAIRES = {
   Themes: {
     titre: (l) => `Modifier le thème ${l.Code}`,
-    champs: [texte("Code", "Code du thème", { requis: true, unique: true, aide: "Identifiant court et unique, par exemple T15." }), texte("Nom", "Nom du thème", { requis: true }), markdown("Description", "Texte d’identification du besoin", { aide: AIDE_MD }), texte("Sigles_utiles", "Sigles utiles", { aide: "Format : « SIGLE : signification ; SIGLE : signification »." })],
+    champs: [{ col: "Facade", label: "Façade maritime", type: "choix", choix: FACADES, aide: "Le choix de la façade n’apparaît sur la page publique que si le filtre est activé (clé filtre_facade de Paramétrages). Laisser vide : le thème est proposé pour toutes les façades." }, texte("Code", "Code du thème", { requis: true, unique: true, aide: "Identifiant court et unique, par exemple T15." }), texte("Nom", "Nom du thème", { requis: true }), markdown("Description", "Texte d’identification du besoin", { aide: AIDE_MD }), texte("Sigles_utiles", "Sigles utiles", { aide: "Format : « SIGLE : signification ; SIGLE : signification »." })],
   },
   Organismes: { titre: (l) => `Modifier l’organisme « ${l.Nom} »`, champs: [texte("Nom", "Nom de l’organisme", { requis: true, unique: true, aide: "Exemples : « FEAMPA », « Fonds vert »." })] },
   Sous_themes: { titre: () => "Modifier le sous-thème", champs: [texte("Titre", "Titre du sous-thème", { requis: true })] },
@@ -646,9 +1236,9 @@ const FORMULAIRES = {
     titre: (l) => `Modifier le financement « ${mod.libelleFinancement(l)} »`,
     info: (l) => {
       const th = mod.themesDuFinancement(modele, l.id);
-      return `<div class="fr-alert fr-alert--warning fr-alert--sm"><p>Ce financement est utilisé dans ${th.length} thème${th.length > 1 ? "s" : ""}${th.length ? " : " + th.map((t) => t.Code).join(", ") : ""}. Toute modification s’applique à tous ces thèmes.</p></div>`;
+      return `<div class="fr-alert fr-alert--warning fr-alert--sm"><p>Ce financement est utilisé dans ${th.length} thème${th.length > 1 ? "s" : ""}${th.length ? " : " + th.map((t) => t.Code).join(", ") : ""}. Toute modification s’applique à tous ces thèmes.</p></div>${modele.colonnes?.Financements?.includes("Liens") ? infoLiensFinancement(l) : ""}`;
     },
-    champs: [texte("Nom", "Nom du financement", { requis: true, aide: "Sans l’organisme. Exemple : « gestion zoosanitaire conchylicole »." }), reference("Organisme", "Organisme financeur", (l) => optionsDe("Organismes", (o) => o.Nom ?? "")(l).sort(parLibelle), { nouveau: true }), markdown("Calendrier", "Calendrier commun", { aide: AIDE_MD })],
+    champs: [texte("Nom", "Nom du financement", { requis: true, aide: "Sans l’organisme. Exemple : « gestion zoosanitaire conchylicole »." }), reference("Organisme", "Organisme financeur", (l) => optionsDe("Organismes", (o) => o.Nom ?? "")(l).sort(parLibelle), { nouveau: true }), markdown("Calendrier", "Calendrier commun", { aide: AIDE_MD }), markdown("Liens", "Lien(s) vers le financement", { aide: `${AIDE_LIENS} Repris par toutes les lignes de ce financement, sauf celles dont la fiche a ses propres liens (mesure distincte).` })],
   },
   Panorama: {
     titre: () => "Modifier la ligne du panorama",
@@ -667,7 +1257,9 @@ const FORMULAIRES = {
     titre: (l) => `Modifier la fiche « ${l.Titre || "sans titre"} »`,
     champs: [
       texte("Titre", "Titre de la fiche", { requis: true }),
-      ...[["Type_de_soutien", "Type de soutien"], ["Beneficiaires", "Bénéficiaires"], ["Depenses", "Dépenses"], ["Comment_y_acceder", "Comment y accéder ?"], ["Precision_calendrier", "Calendrier"], ["Niveau_d_aide", "Niveau d’aide"], ["Dans_quel_cas", "Dans quel cas le mobiliser ?"], ["Point_de_vigilance", "Point de vigilance"], ["Exemple_de_projet", "Exemple de projet financé"], ["Liens", "Lien"]].map(([c, l]) => markdown(c, l, { aide: AIDE_MD })),
+      ...[["Type_de_soutien", "Type de soutien"], ["Beneficiaires", "Bénéficiaires"], ["Depenses", "Dépenses"], ["Comment_y_acceder", "Comment y accéder ?"], ["Precision_calendrier", "Calendrier"], ["Niveau_d_aide", "Niveau d’aide"], ["Dans_quel_cas", "Dans quel cas le mobiliser ?"], ["Point_de_vigilance", "Point de vigilance"], ["Exemple_de_projet", "Exemple(s) de projet financé(s) : texte"]].map(([c, l]) => markdown(c, l, { aide: AIDE_MD })),
+      markdown("Liens_exemples", "Exemple(s) de projet financé(s) : liens", { aide: `${AIDE_LIENS} Affichés sous « Exemple(s) de projet financé(s) », jamais comme liens de candidature.` }),
+      markdown("Liens", "Liens propres à cette ligne", { aide: `${AIDE_LIENS} Facultatif : à renseigner seulement pour une mesure distincte, ils remplacent alors les liens du financement.` }),
     ],
   },
   Appels_a_projets: {
@@ -678,6 +1270,7 @@ const FORMULAIRES = {
       { col: "Cloture", label: "Date de clôture (vide : au fil de l’eau)", type: "date" },
       { col: "Statut_particulier", label: "Statut", type: "choix", choix: CONFIG.statutsParticuliers, aide: "Laisser vide : le statut se calcule d’après les dates (À venir, Ouvert, Clôture proche, Clos…). À renseigner seulement si les dates ne suffisent pas." },
       markdown("Texte", "Accès / Situation", { aide: AIDE_MD }),
+      markdown("Conditions", "Conditions d’accès (menu déroulant)", { aide: `Facultatif. S’affiche dans un menu « Voir les conditions d’accès » sous le texte de l’appel sur la page publique. ${AIDE_MD}` }),
       { col: "Ouverture", label: "Date d’ouverture", type: "date", replie: true },
       texte("Heure_cloture", "Heure limite", { aide: "Facultatif, par exemple « 14 h ».", replie: true }),
       texte("Lien", "Lien vers la page de l’appel", { url: true, aide: "Facultatif. Rend le nom de l’appel cliquable.", replie: true }),
@@ -889,7 +1482,7 @@ const encoder = (f, v) => {
 
 function ouvrirDialogue(table, id, declencheur) {
   const ligne = modele[table]?.get(id);
-  const def = FORMULAIRES[table];
+  const def = defDisponible(table, FORMULAIRES[table]);
   if (!ligne || !def) return;
   ouvreur = declencheur;
   dialogue = { table, id, def, ligne };
@@ -902,7 +1495,7 @@ function ouvrirDialogue(table, id, declencheur) {
 }
 
 function ouvrirCreation(table, declencheur) {
-  const def = CREATIONS[table];
+  const def = defDisponible(table, CREATIONS[table]);
   if (!def || (table !== "Themes" && table !== "Organismes" && table !== "Financements" && !themeId)) return;
   ouvreur = declencheur;
   const ligne = def.vierge();
@@ -1021,7 +1614,7 @@ function confirmer(titre, message, libelleOui = "Masquer partout", { sansOui = f
    ====================================================================== */
 
 const CHAMPS_LIGNE = FORMULAIRES.Panorama.champs.filter((f) => ["Dispositif", "Besoins", "A_utiliser_pour", "Fonctionnement", "Acces"].includes(f.col));
-const CHAMPS_FINANCEMENT = FORMULAIRES.Financements.champs;
+const champsFinancement = () => defDisponible("Financements", FORMULAIRES.Financements).champs;
 
 let ajout = null; // { type: "ligne" | "appel" | "fiche", sousThemeId, etape: "saisie", financementId, cree, ... }
 
@@ -1039,14 +1632,14 @@ function ouvrirAjout(sousThemeId, declencheur) {
     titreAjout() +
     champHtml(choix, { Financement: 0 }) +
     `<div id="ajout-info-fin" role="status" aria-live="polite"></div>` +
-    `<div id="ajout-nouveau-fin" hidden><h3 class="fr-h6">Nouveau financement</h3>${CHAMPS_FINANCEMENT.map((f) => champHtml(f, financementVierge())).join("")}<div id="ajout-similaires" role="status" aria-live="polite"></div></div>` +
+    `<div id="ajout-nouveau-fin" hidden><h3 class="fr-h6">Nouveau financement</h3>${champsFinancement().map((f) => champHtml(f, financementVierge())).join("")}<div id="ajout-similaires" role="status" aria-live="polite"></div></div>` +
     `<h3 class="fr-h6">Ligne du panorama</h3>` +
     CHAMPS_LIGNE.map((f) => champHtml(f, ligneVierge())).join("");
   $("ajout-boutons").innerHTML =
     `<button type="submit" class="fr-btn" id="ajout-valider">Ajouter la ligne</button>` +
     `<button type="button" class="fr-btn fr-btn--tertiary" data-ajout="annuler">Annuler</button>`;
   $("ajout-erreur").hidden = true;
-  $("ajout").showModal();
+  if (!$("ajout").open) $("ajout").showModal();
 }
 
 function titreAjout() {
@@ -1101,6 +1694,7 @@ function majSimilaires() {
 async function enregistrerAjout(ev) {
   ev.preventDefault();
   if (!ajout || ajout.etape !== "saisie") return;
+  if (ajout.type === "proposition") return continuerProposition();
   if (ajout.type === "appel") return enregistrerAjoutAppel();
   if (ajout.type === "fiche") return enregistrerAjoutFiche();
   const erreurs = [];
@@ -1108,7 +1702,7 @@ async function enregistrerAjout(ev) {
   const choix = Number($("champ-Financement").value) || 0;
   if (!choix) erreurs.push("Choisissez un financement, ou « Nouveau financement… ».");
   if (choix === -1 && !ajout.financementId) {
-    for (const f of CHAMPS_FINANCEMENT) {
+    for (const f of champsFinancement()) {
       const v = lireChamp(f, financementVierge());
       if (f.type === "ref") {
         fin[f.col] = v; // organisme choisi dans la liste ; un nouvel organisme est traité à l’enregistrement
@@ -1169,10 +1763,15 @@ async function enregistrerAjout(ev) {
     await recharger();
     const idLigne = Number(rep?.retValues?.[0]);
     const sousThemeId = ajout.sousThemeId;
-    $("ajout").close();
+    const suite = ajout.suite; // à lire avant la fermeture : elle remet `ajout` à zéro
+    if (!suite) $("ajout").close(); // dans un parcours guidé, la fenêtre reste ouverte pour l'étape suivante
     ouvrirNouvelle("Panorama", idLigne);
     rendre();
     annoncer("Ligne ajoutée au panorama. Elle n’est pas publiée : activez « Publié » quand elle est prête.");
+    if (suite) {
+      await suite(idFin, idLigne);
+      return; // la suite du parcours a ouvert la fenêtre suivante : on ne déplace pas le focus
+    }
     const cible = (Number.isInteger(idLigne) && document.querySelector(`[data-cle="editer-Panorama-${idLigne}"]`)) || document.querySelector(`[data-cle="ajouter-Panorama-${sousThemeId}"]`);
     cible?.focus();
   } catch (err) {
@@ -1186,7 +1785,7 @@ async function enregistrerAjout(ev) {
 
 /* ---------- Ajout d’un appel à projets ---------- */
 
-const CHAMPS_APPEL = FORMULAIRES.Appels_a_projets.champs.filter((f) => f.col !== "Financement");
+const champsAppel = () => defDisponible("Appels_a_projets", FORMULAIRES.Appels_a_projets).champs.filter((f) => f.col !== "Financement");
 
 const appelVierge = () => ({ Nom: "", Themes: [themeId], Lien: "", Ouverture: null, Cloture: null, Heure_cloture: "", Statut_particulier: "", Texte: "" });
 
@@ -1195,7 +1794,7 @@ function ouvrirAjoutAppel(declencheur) {
   ajout = { type: "appel", sousThemeId: 0, etape: "saisie", financementId: 0, cree: false, financementAuto: 0 };
   $("dialogue-champs").innerHTML = "";
   const v = appelVierge();
-  const champ = (col) => CHAMPS_APPEL.find((f) => f.col === col);
+  const champ = (col) => champsAppel().find((f) => f.col === col);
   const F = mod.fiche(modele, themeId);
   const lignes = [...F.parSousTheme.values()].flat().concat(F.sansSousTheme);
   const optionLigne = (p) => {
@@ -1213,13 +1812,13 @@ function ouvrirAjoutAppel(declencheur) {
     `<div id="ajout-similaires" role="status" aria-live="polite"></div>` +
     champHtml(financement("Financement", "Financement (facultatif)", { facultatif: true, aide: "Le financement dont relève l’appel. Absent de la liste ? Ajoutez-le d’abord dans « Maintenance »." }), { Financement: 0 }) +
     `<p class="fr-text--sm w-meta" id="ajout-besoins-info" role="status" aria-live="polite"></p>` +
-    champsHtml(CHAMPS_APPEL.filter((f) => f.col !== "Nom"), v);
+    champsHtml(champsAppel().filter((f) => f.col !== "Nom"), v);
   $("ajout-boutons").innerHTML =
     `<button type="submit" class="fr-btn" id="ajout-valider">Ajouter l’appel</button>` +
     `<button type="button" class="fr-btn fr-btn--tertiary" data-ajout="annuler">Annuler</button>`;
   $("ajout-erreur").hidden = true;
   majInfoBesoinsAppel();
-  $("ajout").showModal();
+  if (!$("ajout").open) $("ajout").showModal();
 }
 
 /** Le choix d’une ligne remplit le nom et le financement de l’appel (tout reste modifiable). */
@@ -1291,7 +1890,7 @@ async function enregistrerAjoutAppel() {
   const erreurs = [];
   const vierge = appelVierge();
   const v = {};
-  for (const f of CHAMPS_APPEL) {
+  for (const f of champsAppel()) {
     v[f.col] = lireChamp(f, vierge);
     if (f.type === "texte") v[f.col] = v[f.col].trim();
     if (f.requis && !v[f.col]) erreurs.push(`« ${f.label} » est obligatoire.`);
@@ -1311,6 +1910,7 @@ async function enregistrerAjoutAppel() {
     return;
   }
   const champs = { Nom: v.Nom, Lien: v.Lien, Heure_cloture: v.Heure_cloture, Texte: v.Texte, Publie: false };
+  if ("Conditions" in v) champs.Conditions = v.Conditions;
   const idFinancement = Number($("champ-Financement").value) || 0;
   if (idFinancement > 0) champs.Financement = idFinancement;
   if (v.Themes.length) champs.Themes = ["L", ...v.Themes];
@@ -1376,7 +1976,7 @@ function ouvrirAjoutFiche(declencheur) {
     (toutes.length ? `<button type="submit" class="fr-btn" id="ajout-valider">Ajouter la fiche</button>` : "") +
     `<button type="button" class="fr-btn fr-btn--tertiary" data-ajout="annuler">Annuler</button>`;
   $("ajout-erreur").hidden = true;
-  $("ajout").showModal();
+  if (!$("ajout").open) $("ajout").showModal();
 }
 
 /** Le titre reprend le nom de la ligne choisie, tant qu’il n’a pas été modifié à la main. */
@@ -1513,6 +2113,7 @@ function brancherAjout() {
     else if (ajout.type === "appel" && cible.id === "ajout-ligne-appel") majAppelLigne();
   });
   d.addEventListener("close", () => {
+    if (d.open) return; // la fenêtre a été rouverte entre-temps (étape suivante d'un parcours) : on ne vide rien
     $("ajout-contenu").innerHTML = "";
     $("ajout-boutons").innerHTML = "";
     ajout = null;
@@ -1802,6 +2403,14 @@ function brancher() {
     if (vueBtn) return choisirVue(vueBtn.dataset.vue);
     const mtab = ev.target.closest?.("button[data-mtab]");
     if (mtab) return choisirSousOnglet(mtab.dataset.mtab);
+    const dtab = ev.target.closest?.("button[data-dtab]");
+    if (dtab) return choisirSousOngletDemandes(dtab.dataset.dtab);
+    const copie = ev.target.closest?.("button[data-copier]");
+    if (copie) return copierAdresse(copie.dataset.copier);
+    if (ev.target.closest?.('button[data-dem-action="afficher-nouveautes"]')) {
+      $("dem-nouveautes").innerHTML = "";
+      return rendreDemandes();
+    }
     const onglet = ev.target.closest?.('button[role="tab"][data-onglet]');
     if (onglet) return choisirOnglet(onglet.dataset.onglet);
     const lienMaint = ev.target.closest?.('a[href^="#mappel-"]');
@@ -1890,6 +2499,7 @@ function brancher() {
       majListeAppels();
     }
   });
+  brancherDemandes();
   $("choix-theme").addEventListener("change", (ev) => {
     themeId = Number(ev.target.value);
     effacerMessages();
@@ -1932,6 +2542,8 @@ async function demarrer() {
     await recharger();
     themeId = mod.trier([...modele.Themes.values()])[0]?.id ?? 0;
     rendre();
+    if (REGL.actualisationDemandes > 0) setInterval(actualiserDemandes, REGL.actualisationDemandes * 1000);
+    window.addEventListener("focus", () => actualiserDemandes({ limite: true }));
   } catch (err) {
     $("chargement").hidden = true;
     erreur(err);

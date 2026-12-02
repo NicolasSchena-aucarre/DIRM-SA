@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Financements mobilisables – DSF Sud-Atlantique</title>
+<title>Financements mobilisables pour la mise en œuvre du DSF Sud-Atlantique</title>
 <link rel="stylesheet" href="dsfr/core/core.min.css">
 <link rel="stylesheet" href="dsfr/component/button/button.min.css">
 <link rel="stylesheet" href="dsfr/component/link/link.min.css">
@@ -18,25 +18,29 @@
 <body>
 <div class="pub" id="pub">
   <header class="pub-entete">
-    <div class="pub-marque">
-      <img class="pub-logo pub-logo--marianne" src="assets/bloc-marianne.svg" width="110" height="40" alt="">
-      <p class="pub-republique">République<br>française</p>
-    </div>
-    <img class="pub-logo pub-logo--dsf" src="assets/logo-dsf.png" width="240" height="100" alt="Document stratégique de façade Sud-Atlantique">
+    <img class="pub-logo pub-logo--marianne" id="logo-marianne" src="assets/bloc-marianne.svg" width="110" height="40" alt="">
+    <p class="pub-intitule" id="marque-intitule">Direction interrégionale de la mer Sud-Atlantique</p>
+    <img class="pub-logo pub-logo--dsf" id="logo-dsf" src="assets/logo-dsf.png" width="240" height="100" alt="Document stratégique de façade Sud-Atlantique">
   </header>
 
   <main id="contenu" tabindex="-1">
-    <h1 class="pub-titre fr-h2">Financements mobilisables pour la mise en œuvre du plan d’action du DSF Sud-Atlantique</h1>
+    <h1 class="pub-titre fr-h2" id="titre-page" data-reglage="titre_page">Financements mobilisables pour la mise en œuvre du DSF Sud-Atlantique</h1>
     <div id="vue-principale">
-      <p class="pub-chapo">Choisissez les fiches thématiques qui concernent votre projet, puis vos besoins&nbsp;: les financements et appels à projets correspondants s’affichent sous le formulaire.</p>
+      <p class="pub-chapo" id="chapo" data-reglage="sous_titre">Choisissez les fiches thématiques qui concernent votre projet, puis vos besoins&nbsp;: les financements&nbsp;et&nbsp;appels&nbsp;à&nbsp;projets correspondants s’affichent sous le formulaire.</p>
 
       <div id="erreurs" role="alert"></div>
       <div id="avert"></div>
 
-      <section class="pub-bloc" aria-labelledby="t-themes">
-        <span class="pub-etape">Étape 1 sur 3</span>
-        <h2 class="pub-bloc__titre fr-h4" id="t-themes">Quel(s) thème(s) vous intéresse(nt)&#8239;?</h2>
-        <p class="pub-aide-texte">Plusieurs choix possibles.</p>
+      <section class="pub-bloc" id="bloc-facade" aria-labelledby="t-facade" hidden>
+        <h2 class="pub-bloc__titre fr-h4" id="t-facade" data-reglage="titre_etape_facade">Quelle façade maritime vous concerne&#8239;?</h2>
+        <p class="pub-aide-texte" data-reglage="aide_etape_facade">Un seul choix. Les thèmes proposés ensuite dépendent de la façade.</p>
+        <div id="panneau-facade"></div>
+      </section>
+
+      <section class="pub-bloc" id="bloc-themes" aria-labelledby="t-themes">
+        <span class="pub-etape" data-etape="1">Étape 1 sur 3</span>
+        <h2 class="pub-bloc__titre fr-h4" id="t-themes" data-reglage="titre_etape_themes">Quel(s) thème(s) vous intéresse(nt)&#8239;?</h2>
+        <p class="pub-aide-texte" data-reglage="aide_etape_themes">Plusieurs choix possibles.</p>
         <details class="pub-liste" id="liste-themes" open>
           <summary><span class="pub-liste__compte" id="compte-themes">Chargement…</span><span class="fr-icon-arrow-down-s-line pub-chevron" aria-hidden="true"></span></summary>
           <div class="pub-liste__panneau" id="panneau-themes"></div>
@@ -45,9 +49,9 @@
         <div class="pub-presentations" id="presentations"></div>
       </section>
 
-      <section class="pub-bloc" aria-labelledby="t-besoins">
-        <span class="pub-etape">Étape 2 sur 3</span>
-        <h2 class="pub-bloc__titre fr-h4" id="t-besoins">Quels sont vos besoins&#8239;?</h2>
+      <section class="pub-bloc" id="bloc-besoins" aria-labelledby="t-besoins">
+        <span class="pub-etape" data-etape="2">Étape 2 sur 3</span>
+        <h2 class="pub-bloc__titre fr-h4" id="t-besoins" data-reglage="titre_etape_besoins">Quels sont vos besoins&#8239;?</h2>
         <p class="pub-aide-texte" id="aide-besoins">Sélectionnez d’abord au moins un thème&nbsp;: les besoins proposés dépendent des thèmes choisis.</p>
         <details class="pub-liste" id="liste-besoins" hidden open>
           <summary><span class="pub-liste__compte" id="compte-besoins"></span><span class="fr-icon-arrow-down-s-line pub-chevron" aria-hidden="true"></span></summary>
@@ -56,31 +60,31 @@
       </section>
 
       <section class="pub-bloc" id="resultats" aria-labelledby="t-resultats">
-        <span class="pub-etape">Étape 3 sur 3</span>
-        <h2 class="pub-bloc__titre fr-h4" id="t-resultats">Vos résultats</h2>
+        <span class="pub-etape" data-etape="3">Étape 3 sur 3</span>
+        <h2 class="pub-bloc__titre fr-h4" id="t-resultats" data-reglage="titre_etape_resultats">Vos résultats</h2>
         <div id="resume" role="status" aria-live="polite"></div>
         <div class="pub-pdf" id="zone-pdf" hidden>
-          <button type="button" class="fr-btn fr-btn--secondary fr-btn--icon-left fr-icon-download-line" id="btn-pdf">Afficher le PDF</button>
-          <p class="pub-aide-texte">Un aperçu s’ouvre dans une fenêtre, puis vous choisissez de télécharger le document.</p>
+          <button type="button" class="fr-btn fr-btn--secondary fr-btn--icon-left fr-icon-download-line" id="btn-pdf" data-reglage="bouton_pdf">Afficher le PDF</button>
+          <p class="pub-aide-texte" data-reglage="aide_pdf">Un aperçu s’ouvre dans une fenêtre, puis vous choisissez de télécharger le document.</p>
         </div>
         <div id="resultats-corps"></div>
       </section>
 
       <section class="pub-aide" aria-labelledby="t-aide">
-        <h2 class="fr-h4" id="t-aide">Aidez-nous à compléter ce recensement</h2>
+        <h2 class="fr-h4" id="t-aide" data-reglage="titre_aide">Aidez-nous à compléter ce recensement</h2>
         <div class="fr-grid-row fr-grid-row--gutters">
           <div class="fr-col-12 fr-col-md-6">
             <div class="fr-callout pub-encart">
-              <h3 class="fr-callout__title fr-h6">Vous n’avez pas trouvé votre financement&#8239;?</h3>
-              <p class="fr-callout__text">Décrivez votre projet et votre besoin&nbsp;: la DIRM Sud-Atlantique s’en servira pour compléter le recensement et pourra vous orienter.</p>
-              <button type="button" class="fr-btn" id="btn-demande">Signaler votre besoin</button>
+              <h3 class="fr-callout__title fr-h6" data-reglage="encart_besoin_titre">Vous n’avez pas trouvé votre financement&#8239;?</h3>
+              <p class="fr-callout__text" data-reglage="encart_besoin_texte">Décrivez votre projet et votre besoin&nbsp;: la DIRM Sud-Atlantique s’en servira pour compléter le recensement et pourra vous orienter.</p>
+              <button type="button" class="fr-btn" id="btn-demande" data-reglage="encart_besoin_bouton">Signaler votre besoin</button>
             </div>
           </div>
           <div class="fr-col-12 fr-col-md-6">
             <div class="fr-callout pub-encart">
-              <h3 class="fr-callout__title fr-h6">Vous êtes financeur et n’êtes pas visible&#8239;?</h3>
-              <p class="fr-callout__text">Présentez votre dispositif ou votre appel à projets&nbsp;: après vérification, il pourra être ajouté à la liste des financements.</p>
-              <button type="button" class="fr-btn" id="btn-financeur">Proposer votre dispositif</button>
+              <h3 class="fr-callout__title fr-h6" data-reglage="encart_dispositif_titre">Vous êtes financeur et n’êtes pas visible&#8239;?</h3>
+              <p class="fr-callout__text" data-reglage="encart_dispositif_texte">Présentez votre dispositif ou votre appel à projets&nbsp;: après vérification, il pourra être ajouté à la liste des financements.</p>
+              <button type="button" class="fr-btn" id="btn-financeur" data-reglage="encart_dispositif_bouton">Proposer votre dispositif</button>
             </div>
           </div>
         </div>
@@ -93,18 +97,18 @@
   <dialog class="pub-dialog" id="dlg-pdf" aria-labelledby="dlg-pdf-titre">
     <div class="pub-dialog__contenu">
       <div class="pub-dialog__tete">
-        <h2 class="fr-h4" id="dlg-pdf-titre">Votre document PDF</h2>
-        <button type="button" class="fr-btn fr-btn--tertiary-no-outline" id="dlg-pdf-x">Fermer</button>
+        <h2 class="fr-h4" id="dlg-pdf-titre" data-reglage="pdf_fenetre_titre">Votre document PDF</h2>
+        <button type="button" class="fr-btn fr-btn--tertiary-no-outline" id="dlg-pdf-x" data-reglage="pdf_fermer">Fermer</button>
       </div>
       <div id="dlg-pdf-etat" role="status" aria-live="polite"></div>
       <div id="dlg-pdf-corps" hidden>
         <p id="dlg-pdf-message"></p>
         <iframe class="pub-apercu" id="dlg-pdf-apercu" title="Aperçu du document PDF"></iframe>
-        <p class="pub-aide-texte">L’aperçu ne s’affiche pas&nbsp;? Utilisez le bouton «&nbsp;Télécharger le PDF&nbsp;».</p>
+        <p class="pub-aide-texte" data-reglage="pdf_aide_apercu">L’aperçu ne s’affiche pas&nbsp;? Utilisez le bouton «&nbsp;Télécharger le PDF&nbsp;».</p>
       </div>
       <div class="pub-dialog__boutons">
-        <a class="fr-btn" id="dlg-pdf-telecharger" hidden>Télécharger le PDF</a>
-        <button type="button" class="fr-btn fr-btn--secondary" id="dlg-pdf-fermer">Fermer</button>
+        <a class="fr-btn" id="dlg-pdf-telecharger" data-reglage="pdf_telecharger" hidden>Télécharger le PDF</a>
+        <button type="button" class="fr-btn fr-btn--secondary" id="dlg-pdf-fermer" data-reglage="pdf_fermer">Fermer</button>
       </div>
     </div>
   </dialog>

@@ -1,21 +1,42 @@
 // Modèle de données du widget public : fonctions pures, sans accès au navigateur ni à Grist.
+import { NBSP, REGLAGES_DEFAUT, FIXES_DEFAUT, gabarit, estActif } from "./reglages.js";
 
-const NBSP = "\u00a0";
+export { REGLAGES_DEFAUT, estActif };
 
-// Rubriques d’une fiche détaillée : colonne Grist et libellé affiché (ceux des fiches .docx).
+// Libellé par défaut d'une clé de réglage (utilisé hors modèle, par exemple dans les tests).
+const txDefaut = (cle, valeurs) => gabarit(REGLAGES_DEFAUT[cle] ?? FIXES_DEFAUT[cle] ?? "", valeurs);
+
+// Rubriques d’une fiche détaillée : colonne Grist et clé de réglage du libellé affiché.
 export const RUBRIQUES = [
-  ["Type_de_soutien", "Type de soutien"],
-  ["Beneficiaires", "Bénéficiaires"],
-  ["Depenses", "Dépenses"],
-  ["Comment_y_acceder", "Comment y accéder ?"],
-  ["Precision_calendrier", "Calendrier"],
-  ["Niveau_d_aide", "Niveau d’aide"],
-  ["Dans_quel_cas", "Dans quel cas le mobiliser ?"],
-  ["Point_de_vigilance", "Point de vigilance"],
-  ["Exemple_de_projet", "Exemple de projet financé"],
+  ["Type_de_soutien", "rubrique_type_de_soutien"],
+  ["Beneficiaires", "rubrique_beneficiaires"],
+  ["Depenses", "rubrique_depenses"],
+  ["Comment_y_acceder", "rubrique_comment_y_acceder"],
+  ["Precision_calendrier", "rubrique_calendrier"],
+  ["Niveau_d_aide", "rubrique_niveau_d_aide"],
+  ["Dans_quel_cas", "rubrique_dans_quel_cas"],
+  ["Point_de_vigilance", "rubrique_point_de_vigilance"],
+  ["Exemple_de_projet", "rubrique_exemple_de_projet"],
 ];
 
 // Tableau « colonnes » de Grist (fetchTable) → liste de lignes.
+/**
+ * Choix et type des colonnes, lus dans les métadonnées de Grist (_grist_Tables et _grist_Tables_column) :
+ * { "Table.Colonne": { type, choix } }. Les listes de choix des formulaires se gèrent donc dans Grist (colonnes de type Choix).
+ */
+export function colonnesDe(metaTables, metaColonnes) {
+  const nomTable = new Map(lignes(metaTables).map((t) => [t.id, t.tableId]));
+  const res = {};
+  for (const c of lignes(metaColonnes)) {
+    const table = nomTable.get(c.parentId);
+    if (!table || !c.colId) continue;
+    let options = {};
+    try { options = JSON.parse(c.widgetOptions || "{}") ?? {}; } catch { /* options illisibles : aucun choix */ }
+    res[`${table}.${c.colId}`] = { type: c.type, choix: Array.isArray(options.choices) ? options.choices.map(String) : [] };
+  }
+  return res;
+}
+
 export function lignes(table) {
   if (!table || !Array.isArray(table.id)) return [];
   const cles = Object.keys(table);
@@ -82,9 +103,12 @@ export function construireModele(tables, aujourdhui = new Date(), seuilJours = 3
   for (const [nom, t] of Object.entries(tables)) T[nom] = lignes(t);
 
   const textes = {};
-  for (const r of T.Textes_communs ?? []) textes[r.Cle] = texte(r.Texte);
+  for (const r of T.Parametrages ?? T.Textes_communs ?? []) textes[r.Cle] = texte(r.Texte ?? r.Valeur);
+  // Seules les clés de CLES_REGLAGES se lisent dans Grist ; les textes fixes gardent leur valeur du code.
+  const reglage = (cle) => (cle in REGLAGES_DEFAUT ? textes[cle] || REGLAGES_DEFAUT[cle] : FIXES_DEFAUT[cle] ?? "");
+  const tx = (cle, valeurs) => gabarit(reglage(cle), valeurs);
 
-  const themes = (T.Themes ?? []).filter((t) => t.Publie).sort(parOrdre);
+  const themes = (T.Themes ?? []).filter((t) => t.Publie).map((t) => ({ ...t, facade: texte(t.Facade) })).sort(parOrdre);
   const idsThemes = new Set(themes.map((t) => t.id));
 
   const besoinsParTheme = new Map(themes.map((t) => [t.id, []]));
@@ -97,9 +121,17 @@ export function construireModele(tables, aujourdhui = new Date(), seuilJours = 3
   const organismes = new Map((T.Organismes ?? []).map((o) => [o.id, texte(o.Nom)]));
   const financements = new Map((T.Financements ?? []).map((f) => [f.id, f]));
   const liensFiche = new Map((T.Fiches_detaillees ?? []).map((f) => [f.id, analyserLiens(f.Liens)]));
+  // Liens d’exemples de projets (colonne facultative de la fiche) et liens globaux d’un financement (colonne facultative des financements).
+  const liensExemples = new Map((T.Fiches_detaillees ?? []).map((f) => [f.id, analyserLiens(f.Liens_exemples)]));
+  const liensFinancement = new Map((T.Financements ?? []).map((f) => [f.id, analyserLiens(f.Liens)]));
+  // Sources d’une ligne : celles de sa fiche si elle en a (mesure distincte), sinon celles de son financement.
+  const liensDeLaLigne = (p) => {
+    const propres = liensFiche.get(ref(p.Fiche_detaillee)) ?? [];
+    return propres.length ? propres : liensFinancement.get(ref(p.Financement)) ?? [];
+  };
   const fiches = new Map((T.Fiches_detaillees ?? []).map((f) => [f.id, {
     titre: texte(f.Titre),
-    rubriques: RUBRIQUES.map(([cle, libelle]) => ({ libelle, texte: texte(f[cle]) })).filter((r) => r.texte),
+    rubriques: RUBRIQUES.map(([colonne, cleLibelle]) => ({ cle: colonne, libelle: reglage(cleLibelle), texte: texte(f[colonne]), liens: colonne === "Exemple_de_projet" ? liensExemples.get(f.id) ?? [] : [] })).filter((r) => r.texte || r.liens.length),
     liens: liensFiche.get(f.id) ?? [],
   }]));
   const sousThemes = new Map((T.Sous_themes ?? []).map((s) => [s.id, { titre: texte(s.Titre), ordre: s.Ordre ?? 0 }]));
@@ -112,18 +144,20 @@ export function construireModele(tables, aujourdhui = new Date(), seuilJours = 3
       ordreSousTheme: ordreSousTheme.get(ref(p.Sous_theme)) ?? 0,
       ordre: p.Ordre ?? 0,
       sousTheme: ref(p.Sous_theme),
+      financement: ref(p.Financement),
       aUtiliser: texte(p.A_utiliser_pour),
       fonctionnement: texte(p.Fonctionnement),
       acces: texte(p.Acces),
       fiche: fiches.get(ref(p.Fiche_detaillee)) ?? null,
       nom: texte(p.Dispositif) || libelleFinancement(financements.get(ref(p.Financement)), organismes, masques) || texte(p.Nom_affiche),
       besoins: liste(p.Besoins),
-      liens: liensFiche.get(ref(p.Fiche_detaillee)) ?? [],
+      liens: liensDeLaLigne(p),
     }))
     .sort((a, b) => a.ordreSousTheme - b.ordreSousTheme || a.ordre - b.ordre || a.id - b.id);
 
-  // Besoins d’un appel (règle B) : ceux des lignes du panorama qui ont le même financement que l’appel,
-  // dans les thèmes où l’appel figure. La colonne « Besoins » enregistrée dans les appels n’est plus lue.
+  // Besoins d’un appel (règle B), thème par thème : ceux des lignes du panorama qui ont le même financement que l’appel
+  // dans ce thème. La colonne « Besoins » enregistrée dans les appels n’est plus lue.
+  // Un thème où l’appel figure mais où aucune ligne de son financement n’a de besoin affiche l’appel dès que le thème est coché.
   const besoinsParFinancementEtTheme = new Map();
   for (const p of T.Panorama ?? []) {
     const cle = `${ref(p.Financement)}:${ref(p.Theme)}`;
@@ -131,11 +165,8 @@ export function construireModele(tables, aujourdhui = new Date(), seuilJours = 3
     liste(p.Besoins).forEach((b) => ensemble.add(b));
     besoinsParFinancementEtTheme.set(cle, ensemble);
   }
-  const besoinsDeduits = (financement, themesAppel) => {
-    if (!financement) return [];
-    const themesCibles = themesAppel.length ? themesAppel : [...idsThemes];
-    return [...new Set(themesCibles.flatMap((t) => [...(besoinsParFinancementEtTheme.get(`${financement}:${t}`) ?? [])]))];
-  };
+  const besoinsDeLAppelParTheme = (financement, themesAppel) =>
+    new Map(themesAppel.map((t) => [t, financement ? [...(besoinsParFinancementEtTheme.get(`${financement}:${t}`) ?? [])] : []]));
 
   const appels = (T.Appels_a_projets ?? [])
     .filter((a) => a.Visible)
@@ -144,8 +175,11 @@ export function construireModele(tables, aujourdhui = new Date(), seuilJours = 3
       nom: texte(a.Nom),
       lien: /^https?:\/\//.test(texte(a.Lien)) ? texte(a.Lien) : "",
       financeur: libelleFinancement(financements.get(ref(a.Financement)), organismes, masques),
+      financement: ref(a.Financement),
+      texte: texte(a.Texte),
+      conditions: texte(a.Conditions), // colonne facultative : menu déroulant « conditions d’accès »
       themes: liste(a.Themes),
-      besoins: besoinsDeduits(ref(a.Financement), liste(a.Themes)),
+      besoinsParTheme: besoinsDeLAppelParTheme(ref(a.Financement), liste(a.Themes)),
       statut: texte(a.Statut) || statutAppel(a, aujourdhui, seuilJours),
       ouverture: a.Ouverture || 0,
       cloture: a.Cloture || 0,
@@ -157,7 +191,7 @@ export function construireModele(tables, aujourdhui = new Date(), seuilJours = 3
     .sort(parOrdre)
     .map((q) => ({ id: q.id, theme: ref(q.Theme), question: texte(q.Question), reponse: texte(q.Reponse) }));
 
-  return { themes, themesTotal: (T.Themes ?? []).length, besoinsParTheme, lignes: lignesPanorama, appels, montage, sousThemes, textes };
+  return { themes, themesTotal: (T.Themes ?? []).length, besoinsParTheme, lignes: lignesPanorama, appels, montage, sousThemes, textes, reglage, tx };
 }
 
 // ---------- Dates ----------
@@ -179,22 +213,22 @@ function joursAvant(secondes, aujourdhui) {
   return Math.round((secondes - jour) / 86400);
 }
 
-export function delai(secondes, aujourdhui) {
+export function delai(secondes, aujourdhui, tx = txDefaut) {
   if (!secondes) return "";
   const n = joursAvant(secondes, aujourdhui);
   if (n < 0) return "";
-  if (n === 0) return "aujourd’hui";
-  if (n === 1) return "demain";
-  return `dans${NBSP}${n}${NBSP}jours`;
+  if (n === 0) return tx("delai_aujourdhui");
+  if (n === 1) return tx("delai_demain");
+  return tx("delai_jours", { n });
 }
 
-// Texte du calendrier d’un appel.
-export function calendrierAppel(a, aujourdhui) {
-  const heure = a.heure ? `${NBSP}à${NBSP}${a.heure}` : "";
-  if (a.statut === "Clos") return { date: a.cloture ? `Clôturé le${NBSP}${dateLongue(a.cloture)}` : "Clôturé", delai: "" };
-  if (a.cloture) return { date: `Clôture le${NBSP}${dateLongue(a.cloture)}${heure}`, delai: delai(a.cloture, aujourdhui) };
-  if (a.ouverture && a.statut === "À venir") return { date: `Ouverture prévue le${NBSP}${dateLongue(a.ouverture)}`, delai: "" };
-  if (a.statut === "Au fil de l’eau") return { date: "Dépôt possible à tout moment", delai: "" };
+// Texte du calendrier d’un appel (textes paramétrables : calendrier_* et delai_*).
+export function calendrierAppel(a, aujourdhui, tx = txDefaut) {
+  const heure = a.heure ? `${NBSP}${tx("calendrier_heure", { heure: a.heure })}` : "";
+  if (a.statut === "Clos") return { date: a.cloture ? tx("calendrier_clos", { date: dateLongue(a.cloture) }) : tx("calendrier_clos_sans_date"), delai: "" };
+  if (a.cloture) return { date: `${tx("calendrier_cloture", { date: dateLongue(a.cloture) })}${heure}`, delai: delai(a.cloture, aujourdhui, tx) };
+  if (a.ouverture && a.statut === "À venir") return { date: tx("calendrier_ouverture", { date: dateLongue(a.ouverture) }), delai: "" };
+  if (a.statut === "Au fil de l’eau") return { date: tx("calendrier_fil_eau"), delai: "" };
   return { date: "", delai: "" };
 }
 
@@ -203,8 +237,20 @@ export function calendrierAppel(a, aujourdhui) {
 const estClos = (a) => a.statut === "Clos";
 
 // Appels à afficher : un de leurs besoins est coché ; sans besoin, un de leurs thèmes est coché.
+/**
+ * Un appel est retenu si, dans l’un de ses thèmes cochés, un des besoins de ses lignes est coché ;
+ * dans un thème coché où il n’a aucun besoin (pas de financement, ou aucune ligne liée à un besoin), le thème suffit.
+ */
+export function appelRetenu(a, themesSel, besoinsSel) {
+  return a.themes.some((t) => {
+    if (!themesSel.has(t)) return false;
+    const bs = a.besoinsParTheme.get(t) ?? [];
+    return bs.length ? bs.some((b) => besoinsSel.has(b)) : true;
+  });
+}
+
 export function appelsConcernes(M, themesSel, besoinsSel) {
-  const retenus = M.appels.filter((a) => (a.besoins.length ? a.besoins.some((b) => besoinsSel.has(b)) : a.themes.some((t) => themesSel.has(t))));
+  const retenus = M.appels.filter((a) => appelRetenu(a, themesSel, besoinsSel));
   const tri = (a, b) => (a.cloture || Infinity) - (b.cloture || Infinity) || a.nom.localeCompare(b.nom, "fr");
   const ouverts = retenus.filter((a) => !estClos(a)).sort(tri);
   const clos = retenus.filter(estClos).sort((a, b) => (b.cloture || 0) - (a.cloture || 0) || a.nom.localeCompare(b.nom, "fr"));

@@ -19,8 +19,14 @@
 </head>
 <body>
 
+<div id="bandeau-retour"></div>
 <main class="fr-container w-page" id="contenu">
   <h1 class="fr-h3">Gestion du guide des financements</h1>
+
+  <details class="w-infos w-partage" id="partage">
+    <summary>Adresse de la page publique à diffuser</summary>
+    <div class="w-infos__contenu" id="partage-contenu"></div>
+  </details>
 
   <div id="erreurs" role="alert"></div>
   <div id="messages" role="status" aria-live="polite"></div>
@@ -29,6 +35,7 @@
     <div class="w-vues" role="tablist" aria-label="Sections du widget">
       <button type="button" class="w-onglet" role="tab" id="vue-fiches" data-vue="fiches" aria-controls="vue-panneau-fiches" aria-selected="true">Fiches par thème</button>
       <button type="button" class="w-onglet" role="tab" id="vue-maintenance" data-vue="maintenance" aria-controls="vue-panneau-maintenance" aria-selected="false" tabindex="-1">Maintenance</button>
+      <button type="button" class="w-onglet" role="tab" id="vue-demandes" data-vue="demandes" aria-controls="vue-panneau-demandes" aria-selected="false" tabindex="-1">Demandes reçues</button>
     </div>
     <button type="button" class="fr-btn fr-btn--secondary fr-btn--sm" id="btn-recharger">Recharger les données</button>
   </div>
@@ -48,6 +55,11 @@
 
   <div id="vue-panneau-maintenance" role="tabpanel" aria-labelledby="vue-maintenance" hidden>
     <div id="maintenance"></div>
+  </div>
+
+  <div id="vue-panneau-demandes" role="tabpanel" aria-labelledby="vue-demandes" hidden>
+    <div id="dem-nouveautes" role="status" aria-live="polite"></div>
+    <div id="demandes"></div>
   </div>
 </main>
 

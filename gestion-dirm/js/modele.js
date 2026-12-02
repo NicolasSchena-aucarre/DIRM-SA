@@ -41,6 +41,8 @@ export function construireModele(tables) {
     }
     M[nom] = new Map(l.map((x) => [x.id, x]));
   }
+  // Colonnes présentes dans chaque table : les colonnes facultatives (liens des financements, liens d'exemples) peuvent manquer.
+  Object.defineProperty(M, "colonnes", { value: Object.fromEntries(Object.entries(tables).map(([nom, brut]) => [nom, Object.keys(brut ?? {})])), enumerable: false });
   // Organisme d'un financement : référence vers Organismes (identifiant dans `Organisme`, nom dans `OrganismeNom`).
   // Une ancienne colonne de texte est encore lue (nom seul, sans lien).
   for (const f of M.Financements?.values() ?? []) {
@@ -445,4 +447,189 @@ export function planSuppressionTheme(M, id) {
   retirer("Sous_themes", sousThemes);
   actions.push(["RemoveRecord", "Themes", id]);
   return { sousThemes, besoins, lignes, montage, appelsSupprimes, appelsDetaches, fichesSupprimees, actions };
+}
+
+/* ---------- Demandes reçues (formulaires du widget public) ---------- */
+
+export const STATUTS_DEMANDE = ["Nouveau", "En cours", "Traité", "Sans suite"];
+
+/**
+ * Réglages par défaut de la page « Demandes reçues ». Chaque clé peut être remplacée dans config.js (voir l'exemple commenté) ;
+ * sans rien dans config.js, ces valeurs s'appliquent.
+ */
+export const REGLAGES_DEMANDES = {
+  // Table des réglages (clé / texte) : « Parametrages », ou l'ancien nom « Textes_communs ». Facultative.
+  tablesReglages: ["Parametrages", "Textes_communs"],
+  // Vérification des nouvelles demandes sans recharger la page, toutes les N secondes (0 = jamais).
+  actualisationDemandes: 60,
+  // Tables où le formulaire du widget public enregistre les envois (facultatives : le widget s'ouvre même si elles n'existent pas).
+  tablesDemandes: { besoins: "Demandes_financement", dispositifs: "Propositions_financeurs" },
+  // Valeurs de la colonne « Statut » de ces deux tables (liste de choix dans Grist). Une case vide vaut « Nouveau ».
+  statutsDemande: STATUTS_DEMANDE,
+  // Courriel de réponse (texte à faire valider par la DIRM). {nom} et {intitule} sont remplacés par les données de la demande.
+  courriels: {
+    besoins: {
+      sujet: "Votre demande de financement – DSF Sud-Atlantique",
+      corps: "Bonjour {nom},\n\nNous avons bien reçu votre demande concernant « {intitule} » via le guide des financements du DSF Sud-Atlantique.\n\n{financements}[Votre réponse]\n\nCordialement,\nLa DIRM Sud-Atlantique",
+    },
+    dispositifs: {
+      sujet: "Votre proposition de dispositif – DSF Sud-Atlantique",
+      corps: "Bonjour {nom},\n\nNous avons bien reçu votre proposition « {intitule} » pour le guide des financements du DSF Sud-Atlantique.\n\n[Votre réponse]\n\nCordialement,\nLa DIRM Sud-Atlantique",
+    },
+  },
+};
+
+/** Colonnes de coordonnées effacées par « Anonymiser » (le contenu de la demande est conservé pour les statistiques). */
+export const CHAMPS_PERSONNELS = { besoins: ["Nom_prenom", "Courriel", "Telephone"], dispositifs: ["Contact", "Courriel"] };
+
+/** Les deux tables facultatives : présence, colonnes disponibles et lignes. */
+export function construireDemandes(brutBesoins, brutDispositifs) {
+  const une = (brut) => (brut && Array.isArray(brut.id) ? { presente: true, colonnes: Object.keys(brut), lignes: lignes(brut) } : { presente: false, colonnes: [], lignes: [] });
+  return { besoins: une(brutBesoins), dispositifs: une(brutDispositifs) };
+}
+
+/** Statut d'une demande : la colonne « Statut », sinon l'ancienne case « Traitee », sinon « Nouveau ». */
+export function statutDemande(d, statuts = STATUTS_DEMANDE) {
+  const s = typeof d.Statut === "string" ? d.Statut.trim() : "";
+  if (statuts.includes(s)) return s;
+  return d.Traitee === true ? "Traité" : "Nouveau";
+}
+
+export const trierDemandes = (liste) => [...liste].sort((a, b) => (b.Date_envoi || 0) - (a.Date_envoi || 0) || b.id - a.id);
+
+/** « A ; B ; C » -> ["A", "B", "C"]. */
+export const decouper = (texte) => String(texte ?? "").split(";").map((x) => x.trim()).filter(Boolean);
+
+/** Filtre : recherche libre sur les champs donnés, statut, et thème (nom du thème cité dans `champThemes`). */
+export function filtrerDemandes(liste, { q = "", statut = "", theme = "" }, champsTexte, champThemes, statuts = STATUTS_DEMANDE) {
+  const mots = normaliser(q).split(" ").filter(Boolean);
+  return liste.filter((d) => {
+    if (statut && statutDemande(d, statuts) !== statut) return false;
+    if (theme && !decouper(d[champThemes]).includes(theme)) return false;
+    if (!mots.length) return true;
+    const cible = normaliser(champsTexte.map((c) => d[c] ?? "").join(" "));
+    return mots.every((x) => cible.includes(x));
+  });
+}
+
+const MOTS_VIDES = new Set(["pour", "dans", "avec", "des", "les", "une", "aux", "sur", "par", "entre", "leur", "plus", "ainsi"]);
+
+/** Mots utiles d'un intitulé, pour lancer une recherche dans les financements (trois au plus). */
+export function termesRecherche(texte) {
+  return normaliser(texte).split(" ").filter((x) => x.length >= 4 && !MOTS_VIDES.has(x)).slice(0, 3).join(" ");
+}
+
+export const courrielValide = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s ?? "").trim());
+export const telephoneValide = (s) => /^[0-9 +().-]{6,20}$/.test(String(s ?? "").trim());
+
+/** Lien « mailto: » avec objet et texte pré-remplis ; chaîne vide si l'adresse n'est pas valable. */
+export function lienCourriel(destinataire, { sujet, corps }, valeurs = {}) {
+  if (!courrielValide(destinataire)) return "";
+  const remplir = (t) => t.replace(/\{(\w+)\}/g, (_, cle) => valeurs[cle] || "");
+  // financements proposés dans la réponse : à la place de {financements}, ou avant « [Votre réponse] » si le modèle n'a pas cette variable
+  const avecFinancements = valeurs.financements && !corps.includes("{financements}") ? corps.replace("[Votre réponse]", "{financements}[Votre réponse]") : corps;
+  return `mailto:${destinataire.trim()}?subject=${encodeURIComponent(remplir(sujet))}&body=${encodeURIComponent(remplir(avecFinancements))}`;
+}
+
+/* ---------- Réglages (table Paramétrages) et adresses de la page publique ---------- */
+
+/** Lignes de la table de réglages (colonnes Cle et Texte) -> { cle: texte }. */
+export function construireReglages(brut) {
+  if (!brut || !Array.isArray(brut.id)) return {};
+  const r = {};
+  for (const l of lignes(brut)) if (typeof l.Cle === "string" && l.Cle.trim()) r[l.Cle.trim()] = String(l.Texte ?? l.Valeur ?? "").trim();
+  return r;
+}
+
+/**
+ * Adresses à diffuser à partir de l'adresse de la page publique saisie dans Paramétrages (clé url_page_publique) :
+ * l'adresse normale et l'adresse en pseudo plein écran (?embed=true). Null si l'adresse n'est pas une adresse https/http valable.
+ */
+export function adressesPubliques(url) {
+  const brute = String(url ?? "").trim();
+  if (!/^https?:\/\//i.test(brute)) return null;
+  try {
+    const u = new URL(brute);
+    u.searchParams.delete("embed");
+    const normale = u.toString();
+    u.searchParams.set("embed", "true");
+    return { normale, pleinEcran: u.toString() };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Les colonnes de références d'une demande (thèmes, besoins) deviennent des noms séparés par « ; » pour tout l'affichage
+ * et les recherches ; les identifiants restent dans d._ids. Les anciennes demandes (texte) ne changent pas.
+ */
+export function resoudreReferences(demandes, M) {
+  const ids = (v) => (Array.isArray(v) ? v.filter((x) => Number.isInteger(x)) : null);
+  const colonnes = { besoins: { Themes_choisis: ["Themes", "Nom"], Besoins_choisis: ["Besoins", "Libelle"] }, dispositifs: { Themes_concernes: ["Themes", "Nom"] } };
+  for (const [t, champs] of Object.entries(colonnes)) {
+    for (const d of demandes[t]?.lignes ?? []) {
+      d._ids = {};
+      for (const [col, [table, champ]] of Object.entries(champs)) {
+        const liste = ids(d[col]);
+        if (!liste) continue;
+        d._ids[col] = liste;
+        d[col] = liste.map((id) => M[table].get(id)?.[champ]).filter(Boolean).join(" ; ");
+      }
+    }
+  }
+  return demandes;
+}
+
+/** Liens « [libellé](https://adresse) » d'un texte (et adresses seules) : [{ libelle, url }]. */
+export function analyserLiens(texte) {
+  const res = [];
+  for (const m of String(texte ?? "").matchAll(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s|)]+)/g)) {
+    const url = m[2] ?? m[3];
+    if (url && !res.some((x) => x.url === url)) res.push({ libelle: m[1] ?? url, url });
+  }
+  return res;
+}
+
+/** Liens d'une ligne du panorama : ceux de sa fiche s'ils existent, sinon ceux de son financement (comme sur la page publique). */
+export function liensDeLigne(M, p) {
+  const propres = analyserLiens(M.Fiches_detaillees.get(p.Fiche_detaillee)?.Liens);
+  return propres.length ? propres : analyserLiens(M.Financements.get(p.Financement)?.Liens);
+}
+
+/** Texte ajouté à une réponse par courriel : les lignes du guide proposées, avec leur lien. Chaîne vide s'il n'y en a pas. */
+export function texteFinancementsPourReponse(M, idsLignes) {
+  const lignes = idsLignes.map((id) => M.Panorama.get(id)).filter(Boolean);
+  if (!lignes.length) return "";
+  const items = lignes.map((p) => {
+    const nom = p.Nom_affiche || M.Financements.get(p.Financement)?.Nom || "Financement";
+    const lien = liensDeLigne(M, p)[0]?.url;
+    return `- ${nom}${lien ? ` : ${lien}` : ""}`;
+  });
+  return `Dans le guide, ${lignes.length > 1 ? "vous pouvez consulter ces financements" : "vous pouvez consulter ce financement"} :\n${items.join("\n")}\n\n`;
+}
+
+/**
+ * Recherche libre dans les lignes du panorama, dès la première lettre : un mot court (1 ou 2 lettres) doit être le début d'un mot,
+ * un mot plus long peut se trouver n'importe où ; tous les mots doivent être trouvés (sans tenir compte des accents ni de la casse).
+ */
+export function chercherLignes(M, texte, limite = 20) {
+  const mots = normaliser(texte).split(" ").filter(Boolean);
+  if (!mots.length) return { lignes: [], total: 0 };
+  const commence = (cible, mot) => cible.split(" ").some((w) => w.startsWith(mot));
+  const trouvees = [];
+  for (const p of M.Panorama.values()) {
+    const f = M.Financements.get(p.Financement);
+    const organisme = f ? M.Organismes.get(f.Organisme)?.Nom ?? "" : "";
+    const theme = M.Themes.get(p.Theme);
+    const nom = p.Nom_affiche || f?.Nom || "";
+    const cible = normaliser([nom, f?.Nom, organisme, theme?.Nom, p.A_utiliser_pour, p.Fonctionnement, p.Acces].filter(Boolean).join(" "));
+    if (!mots.every((x) => (x.length <= 2 ? commence(cible, x) : cible.includes(x)))) continue;
+    const ciblesNom = normaliser(`${nom} ${organisme}`);
+    const debutNom = mots.filter((x) => commence(ciblesNom, x)).length;
+    const dansNom = mots.filter((x) => ciblesNom.includes(x)).length;
+    trouvees.push({ id: p.id, nom, financement: f ? [organisme, f.Nom].filter(Boolean).join(" – ") : "", theme: theme ? `${theme.Code} · ${theme.Nom}` : "", ordre: theme?.Code ?? "", debutNom, dansNom,
+      aUtiliser: p.A_utiliser_pour ?? "", fonctionnement: p.Fonctionnement ?? "", acces: p.Acces ?? "", liens: liensDeLigne(M, p) });
+  }
+  trouvees.sort((a, b) => b.debutNom - a.debutNom || b.dansNom - a.dansNom || a.ordre.localeCompare(b.ordre, "fr", { numeric: true }) || a.nom.localeCompare(b.nom, "fr"));
+  return { lignes: trouvees.slice(0, limite), total: trouvees.length };
 }

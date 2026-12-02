@@ -715,3 +715,81 @@ details > summary { cursor: pointer; }
   select.fr-select option:focus-visible { background: var(--background-default-grey-hover); }
   select.fr-select option:checked { background: var(--background-contrast-blue-france); font-weight: 700; }
 }
+
+/* ==========================
+   DEMANDES REÇUES
+   ========================== */
+.w-texte-brut {
+  margin: 0 0 0.5rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.w-suivi {
+  display: grid;
+  grid-template-columns: minmax(10rem, 14rem) 1fr;
+  align-items: start;
+  gap: 1rem;
+  margin: 1rem 0;
+}
+@media (max-width: 40rem) {
+  .w-suivi { grid-template-columns: 1fr; }
+}
+.w-titre-compte { margin: 1rem 0 0.25rem; }
+.w-compte { margin: 0 0 0.5rem; padding-left: 1.5rem; }
+
+/* ==========================
+   ADRESSE DE LA PAGE PUBLIQUE ET ALERTE DES NOUVELLES DEMANDES
+   ========================== */
+.w-partage { margin: 0 0 1rem; }
+.w-copie { display: flex; align-items: flex-end; gap: 0.75rem; margin: 0; }
+.w-copie .fr-input-group { flex: 1 1 0; min-width: 0; margin: 0; }
+.w-copie .fr-btn { flex: none; }
+.w-copie .fr-input { box-sizing: border-box; width: 100%; cursor: text; }
+.w-onglet__n--alerte { padding: 0 0.5rem; border-radius: 1rem; background: #b34000; color: #fff; font-weight: 700; }
+.w-onglet__n--nouveau { animation: w-pulse 1.4s ease-out 4; }
+@keyframes w-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(179, 64, 0, 0.55); }
+  70% { box-shadow: 0 0 0 10px rgba(179, 64, 0, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(179, 64, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .w-onglet__n--nouveau { animation: none; }
+}
+
+/* Demandes : financements déjà recensés pour les besoins cochés, et choix des thèmes de « Ajouter au guide » */
+.w-recenses { margin: 0.75rem 0; }
+.w-recenses__liste { list-style: none; margin: 0; padding: 0; }
+.w-recenses__liste > li { margin: 0 0 0.75rem; }
+.w-recenses ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+.w-recenses li li { margin: 0.125rem 0; }
+.w-choix-guide { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 1.5rem; margin-bottom: 0.75rem; }
+.w-choix-guide .fr-select-group { margin: 0; min-width: 14rem; }
+
+/* Notes internes : l'aide est sous le champ, pour que le statut et les notes commencent à la même hauteur */
+.w-aide-sous-champ { margin: 0.25rem 0 0; }
+
+/* Recherche libre d'un financement dans une demande de besoin */
+.w-recherche-fin { margin: 0.75rem 0; }
+.w-recherche-fin .fr-input-group { max-width: 28rem; margin-bottom: 0.25rem; }
+
+/* Recherche d'un financement à proposer dans la réponse, et retour à la demande depuis le panorama */
+.w-res { margin: 0 0 0.75rem; }
+.w-res__detail { margin: 0.25rem 0 0 1.75rem; }
+.w-res__detail summary { cursor: pointer; color: var(--text-action-high-blue-france); }
+.w-res__detail .w-def { margin: 0.5rem 0; }
+.w-joints { margin: 0.5rem 0 0; }
+#bandeau-retour { position: sticky; top: 0; z-index: 10; }
+.w-retour { display: flex; align-items: center; gap: 1rem; padding: 0.5rem 1rem; background: #000091; color: #fff; }
+.w-retour__texte { margin: 0; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
+#bandeau-retour .w-retour__btn, #bandeau-retour .w-retour__btn:hover, #bandeau-retour .w-retour__btn:active { color: #000091; box-shadow: inset 0 0 0 1px #fff; }
+#bandeau-retour .w-retour__btn { flex: none; background-color: #fff; }
+#bandeau-retour .w-retour__btn:hover { background-color: #e3e3fd; }
+#bandeau-retour .w-retour__btn:active { background-color: #c1c1fb; }
+#bandeau-retour .w-retour__fermer, #bandeau-retour .w-retour__fermer:hover, #bandeau-retour .w-retour__fermer:active { color: #fff; box-shadow: inset 0 0 0 1px #fff; }
+#bandeau-retour .w-retour__fermer { flex: none; margin-left: auto; background-color: transparent; }
+#bandeau-retour .w-retour__fermer:hover { background-color: #1212ff; }
+#bandeau-retour .w-retour__fermer:active { background-color: #2323ff; }
+#bandeau-retour ~ .w-page .w-lig, #bandeau-retour ~ .w-page [id^="pano-"] { scroll-margin-top: 4rem; }
+.w-lig { scroll-margin-top: 4rem; }
+
+.w-res label .w-meta { margin-left: 0.4rem; }

@@ -29,19 +29,31 @@
 .pub-evitement { position: absolute; left: -9999px; }
 
 /* EN-TÊTE (logos) */
-.pub-entete { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+.pub-entete { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "marianne nom dsf"; align-items: center; gap: 16px 32px; margin-bottom: 24px; }
 .pub-logo { display: block; max-width: 100%; height: auto; }
-.pub-marque { display: flex; flex-direction: column; gap: 8px; }
-.pub-logo--marianne { width: 110px; }
-.pub-republique { margin: 0; color: #000; font-size: 1.3125rem; font-weight: 700; letter-spacing: -.01em; line-height: 1.03; text-transform: uppercase; }
-.pub-logo--dsf { width: 240px; }
+.pub-logo--marianne { grid-area: marianne; width: 110px; }
+.pub-intitule { grid-area: nom; margin: 0; text-align: center; color: #000; font-size: 1.125rem; font-weight: 700; letter-spacing: -.01em; line-height: 1.25; text-transform: uppercase; text-wrap: balance; }
+.pub-logo--dsf { grid-area: dsf; justify-self: end; width: 240px; }
 
 /* TITRE, CHAPÔ, AVERTISSEMENT */
 .pub-titre { margin: 0 0 8px; }
-.pub-chapo { margin: 0 0 24px; max-width: 48rem; }
-.pub-avert { margin-bottom: 32px; }
-.pub-avert .fr-alert__title { font-size: 1rem; }
-.pub-avert p:last-child { margin-bottom: 0; }
+.pub-chapo { margin: 0 0 24px; max-width: 52rem; }
+
+/* ENCADRÉ « AVERTISSEMENT / PRÉCISIONS » : texte plus petit que le sous-titre, intertitres et paragraphes aérés */
+.pub-avert { margin-bottom: 32px; padding: 20px 24px; background: var(--background-alt-grey); border-left: 4px solid var(--border-default-blue-france); font-size: .875rem; line-height: 1.5rem; max-width: 52rem; }
+.pub-avert__titre { margin: 0 0 12px; font-size: 1rem; line-height: 1.5rem; font-weight: 700; }
+.pub-avert__texte > :last-child { margin-bottom: 0; }
+.pub-avert p, .pub-avert ul, .pub-avert ol { margin: 0 0 12px; font-size: inherit; line-height: inherit; }
+.pub-avert ul, .pub-avert ol { padding-left: 1.5rem; }
+.pub-md-titre { margin: 20px 0 6px; font-size: .9375rem; line-height: 1.5rem; font-weight: 700; }
+.pub-md-titre:first-child { margin-top: 0; }
+.pub-md-souligne { text-decoration: underline; text-underline-offset: 3px; }
+.pub-md-surligne { background: #fceeac; color: inherit; padding: 0 2px; }
+
+/* TEXTES JUSTIFIÉS (paragraphes longs seulement, à partir de la largeur tablette) */
+@media (min-width: 48em) {
+  .pub-justifie, .pub-justifie p { text-align: justify; hyphens: none; }
+}
 
 /* BLOCS DE QUESTIONS */
 .pub-bloc { margin-top: 40px; }
@@ -83,11 +95,50 @@
 .pub-table .fr-table__content table { width: 100%; }
 .pub-table th, .pub-table td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
 .pub-table thead th { white-space: normal; }
+/* Tableau des appels : les colonnes étroites (statut, calendrier) gardent une largeur minimale et ne coupent plus les mots ;
+   sans cela, « overflow-wrap: anywhere » les réduit à quelques lettres quand la colonne « Objet et conditions » est longue. */
+.pub-table--appels th:nth-child(1), .pub-table--appels td:nth-child(1) { min-width: 13rem; }
+.pub-table--appels th:nth-child(2), .pub-table--appels td:nth-child(2) { min-width: 7.5rem; overflow-wrap: normal; word-break: normal; hyphens: manual; }
+.pub-table--appels th:nth-child(3), .pub-table--appels td:nth-child(3) { min-width: 11rem; overflow-wrap: normal; word-break: normal; hyphens: manual; }
+.pub-table--appels th:nth-child(4), .pub-table--appels td:nth-child(4) { min-width: 16rem; }
+.pub-table--appels .fr-badge { white-space: nowrap; }
+@media (max-width: 47.99em) {
+  .pub-table--appels th:nth-child(1), .pub-table--appels td:nth-child(1) { min-width: 10rem; }
+  .pub-table--appels th:nth-child(2), .pub-table--appels td:nth-child(2) { min-width: 7rem; }
+  .pub-table--appels th:nth-child(3), .pub-table--appels td:nth-child(3) { min-width: 9rem; }
+  .pub-table--appels th:nth-child(4), .pub-table--appels td:nth-child(4) { min-width: 12rem; }
+}
 .pub-table--financements th[scope=row] { width: 34%; }
 @media (max-width: 47.99em) { .pub-table--financements th[scope=row] { width: 40%; } }
 .pub-financeurs, .pub-liens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .pub-financeurs > li, .pub-liens > li { padding: 0; }
 .pub-liens { margin: 4px 0 8px 4px; padding-left: 12px; border-left: 2px solid var(--border-default-grey); font-size: .875rem; line-height: 1.5rem; }
+.pub-fin { padding: 0; }
+.pub-fin__bouton { display: inline-flex; align-items: flex-start; gap: 8px; max-width: 100%; margin: 0; padding: 2px 0; border: 0; background: none; color: var(--text-action-high-blue-france); font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.pub-fin__bouton:hover { text-decoration-thickness: 2px; }
+.pub-fin__bouton .pub-chevron { flex: none; margin-top: 2px; }
+.pub-fin__bouton[aria-expanded=true] .pub-chevron { transform: rotate(180deg); }
+.pub-fin__nom { overflow-wrap: anywhere; }
+.pub-fin__detail { margin: 4px 0 12px 4px; padding: 8px 0 4px 16px; border-left: 2px solid var(--border-default-blue-france); font-size: .875rem; line-height: 1.5rem; }
+.pub-def { display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; gap: 6px 16px; margin: 0; }
+.pub-def dt { font-weight: 700; }
+.pub-def dd { margin: 0; min-width: 0; }
+.pub-def dd p, .pub-def dd ul, .pub-def dd ol { margin: 0 0 6px; }
+.pub-def dd ul, .pub-def dd ol { padding-left: 1.25rem; }
+@media (max-width: 47.99em) { .pub-def { grid-template-columns: 1fr; } .pub-def dd { margin-bottom: 8px; } }
+.pub-montage { margin-top: 16px; max-width: none; }
+.pub-qr { margin: 0; }
+.pub-qr dt { margin: 16px 0 4px; font-weight: 700; }
+.pub-qr dt:first-child { margin-top: 0; }
+.pub-qr dd { margin: 0; }
+.pub-qr dd p, .pub-qr dd ul { margin: 0 0 8px; }
+.pub-qr dd ul { padding-left: 1.25rem; }
+.pub-chapo-zoom { margin: 0 0 12px; max-width: 52rem; }
+.pub-lien-fin { padding: 0; border: 0; background: none; color: var(--text-action-high-blue-france); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
+.pub-appel__texte { font-size: .875rem; line-height: 1.5rem; min-width: 14rem; }
+.pub-appel__texte p, .pub-appel__texte ul { margin: 0 0 6px; }
+.pub-appel__texte ul { padding-left: 1.25rem; }
+.pub-requis { color: var(--text-default-error); }
 .pub-financeur { display: block; font-size: .875rem; line-height: 1.5rem; color: var(--text-mention-grey); font-weight: 400; }
 .pub-delai { display: block; font-size: .875rem; line-height: 1.5rem; color: var(--text-mention-grey); }
 .pub-table .fr-table__content table tbody tr.pub-ligne-close td, .pub-table .fr-table__content table tbody tr.pub-ligne-close th { color: var(--text-mention-grey); background-color: var(--background-contrast-grey); }
@@ -129,8 +180,10 @@
 /* PETITS ÉCRANS */
 @media (max-width: 36em) {
   .pub { padding: 16px 12px 32px; }
+  .pub-entete { grid-template-columns: auto 1fr; grid-template-areas: "marianne dsf" "nom nom"; }
+  .pub-intitule { font-size: 1rem; }
   .pub-logo--marianne { width: 88px; }
-  .pub-republique { font-size: 1.05rem; }
+  .pub-intitule { font-size: .9375rem; }
   .pub-logo--dsf { width: 180px; }
   .pub-liste__panneau { max-height: none; }
 }
@@ -138,8 +191,8 @@
 /* IMPRESSION : résultats uniquement */
 @media print {
   .pub-pdf, .pub-dialog,
-  .pub-liste, .pub-aide, .pub-presentations, .pub-tags, #vue-formulaire, .pub-bloc:nth-of-type(-n+2) .pub-aide-texte { display: none !important; }
-  .pub-bloc:nth-of-type(-n+2) { display: none; }
+  .pub-liste:not(.pub-montage), .pub-aide, .pub-presentations, .pub-tags, #vue-formulaire { display: none !important; }
+  #bloc-facade, #bloc-themes, #bloc-besoins { display: none !important; }
   .pub-etape, .pub-chapo { display: none !important; }
   .pub-ligne-close td, .pub-ligne-close th { background: #eee !important; }
 }
@@ -174,3 +227,9 @@
   select.fr-select option:focus-visible { background: var(--background-default-grey-hover); }
   select.fr-select option:checked { background: var(--background-contrast-blue-france); font-weight: 700; }
 }
+
+/* Conditions d'accès d'un appel : menu déroulant sous le texte */
+.pub-conditions { margin-top: .5rem; }
+.pub-conditions summary { cursor: pointer; color: var(--text-action-high-blue-france); font-weight: 700; }
+.pub-conditions__texte { margin-top: .5rem; padding-left: .75rem; border-left: 2px solid var(--border-default-grey); }
+.pub-conditions__texte p { margin: 0 0 .5rem; }
