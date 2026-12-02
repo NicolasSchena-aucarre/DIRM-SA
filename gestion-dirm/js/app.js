@@ -2506,16 +2506,6 @@ function brancher() {
     rendre();
     window.scrollTo(0, 0);
   });
-  $("btn-recharger").addEventListener("click", async () => {
-    effacerMessages();
-    try {
-      await recharger();
-      rendre();
-      annoncer("Données rechargées.");
-    } catch (err) {
-      erreur(err);
-    }
-  });
   $("formulaire").addEventListener("submit", enregistrer);
   brancherAjout();
   $("dialogue-annuler").addEventListener("click", fermerDialogue);

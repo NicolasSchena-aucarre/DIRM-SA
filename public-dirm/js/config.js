@@ -2,13 +2,21 @@
 export const CONFIG = {
   // Script « API plugin » de Grist. À remplacer par celui de votre instance,
   // par exemple "https://grist.exemple.gouv.fr/grist-plugin-api.js".
-  scriptApiGrist: "https://docs.getgrist.com/grist-plugin-api.js",
+  scriptApiGrist: "https://grist.aucarre.tech/grist-plugin-api.js",
 
   // Tables lues par le widget (identifiants Grist).
   tables: ["Themes", "Sous_themes", "Besoins", "Organismes", "Financements", "Panorama", "Fiches_detaillees", "Appels_a_projets", "Montage_financier", "Textes_communs"],
 
   // Tables où les deux formulaires du bas de page enregistrent leurs envois.
   tablesEnvoi: { demande: "Demandes_financement", financeur: "Propositions_financeurs" },
+
+  // Envoi des formulaires par un visiteur non connecté : dans Grist, il est en lecture seule et ne peut pas écrire directement.
+  // Pour chaque table, créer une vue « Formulaire », la publier, puis recopier ici la clé du lien public
+  // (https://…/forms/CLÉ/numéro). adresseApi : l’adresse de l’instance, jusqu’à /o/docs, sans barre finale.
+  envoiFormulaires: {
+    adresseApi: "https://grist.aucarre.tech/o/docs",
+    cles: { Demandes_financement: "bvbM7CVyM57SXsEKgJdfQw", Propositions_financeurs: "cbYd6ApPXxQAFHsQmf9YUW" },
+  },
 
   // Fabrication du PDF : bibliothèque et polices, chargées seulement quand l’usager demande le PDF.
   // Ces deux fichiers sont hébergés avec le widget (dossier vendor/). Une adresse de CDN fonctionnerait aussi,

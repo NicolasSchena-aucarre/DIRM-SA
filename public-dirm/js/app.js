@@ -1,5 +1,6 @@
 // Widget public « Financements mobilisables » : choix des thèmes et des besoins, résultats, formulaires.
 import { CONFIG } from "./config.js";
+import { enregistrerEnvoi } from "./envoi.js";
 import { construireModele, resultats, calendrierAppel, pluriel, estActif, colonnesDe, REGLAGES_DEFAUT } from "./modele.js";
 import { rendre as rendreMd } from "./markdown.js";
 import { typographieFr, lignesDe, surUneLigne } from "./typo.js";
@@ -415,7 +416,7 @@ function ouvrir(type, bouton) {
     choix: (table, colonne) => colonnes[`${table}.${colonne}`]?.choix ?? [],
     rgpdUrl: /^https?:\/\//.test(M.textes.rgpd_url ?? "") ? M.textes.rgpd_url : "",
     retour: fermerFormulaire,
-    enregistrer: async (table, champs) => { await window.grist.docApi.applyUserActions([["AddRecord", table, null, champs]]); },
+    enregistrer: (table, champs) => enregistrerEnvoi(table, champs, { config: CONFIG.envoiFormulaires, docApi: window.grist.docApi }),
   };
   $("vue-principale").hidden = true;
   $("vue-formulaire").hidden = false;

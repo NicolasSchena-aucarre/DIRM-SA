@@ -466,16 +466,12 @@ export const REGLAGES_DEMANDES = {
   tablesDemandes: { besoins: "Demandes_financement", dispositifs: "Propositions_financeurs" },
   // Valeurs de la colonne « Statut » de ces deux tables (liste de choix dans Grist). Une case vide vaut « Nouveau ».
   statutsDemande: STATUTS_DEMANDE,
-  // Courriel de réponse (texte à faire valider par la DIRM). {nom} et {intitule} sont remplacés par les données de la demande.
+  // Courriel de réponse : objet et texte vides par défaut (rien n'est écrit en dur pour une façade donnée).
+  // Pour pré-remplir, renseigner ici sujet et corps ; {nom}, {intitule} et {financements} sont remplacés par les données de la demande,
+  // et « [Votre réponse] » peut marquer l'endroit où les financements proposés seront insérés.
   courriels: {
-    besoins: {
-      sujet: "Votre demande de financement – DSF Sud-Atlantique",
-      corps: "Bonjour {nom},\n\nNous avons bien reçu votre demande concernant « {intitule} » via le guide des financements du DSF Sud-Atlantique.\n\n{financements}[Votre réponse]\n\nCordialement,\nLa DIRM Sud-Atlantique",
-    },
-    dispositifs: {
-      sujet: "Votre proposition de dispositif – DSF Sud-Atlantique",
-      corps: "Bonjour {nom},\n\nNous avons bien reçu votre proposition « {intitule} » pour le guide des financements du DSF Sud-Atlantique.\n\n[Votre réponse]\n\nCordialement,\nLa DIRM Sud-Atlantique",
-    },
+    besoins: { sujet: "", corps: "" },
+    dispositifs: { sujet: "", corps: "" },
   },
 };
 
@@ -527,7 +523,8 @@ export function lienCourriel(destinataire, { sujet, corps }, valeurs = {}) {
   if (!courrielValide(destinataire)) return "";
   const remplir = (t) => t.replace(/\{(\w+)\}/g, (_, cle) => valeurs[cle] || "");
   // financements proposés dans la réponse : à la place de {financements}, ou avant « [Votre réponse] » si le modèle n'a pas cette variable
-  const avecFinancements = valeurs.financements && !corps.includes("{financements}") ? corps.replace("[Votre réponse]", "{financements}[Votre réponse]") : corps;
+  const avecFinancements = !valeurs.financements || corps.includes("{financements}") ? corps
+    : corps.includes("[Votre réponse]") ? corps.replace("[Votre réponse]", "{financements}[Votre réponse]") : `{financements}${corps}`;
   return `mailto:${destinataire.trim()}?subject=${encodeURIComponent(remplir(sujet))}&body=${encodeURIComponent(remplir(avecFinancements))}`;
 }
 
